@@ -194,10 +194,10 @@ export function createApp({ app = express(), db: dbSource, ai }) {
     let userId;
     try {
       const [created] = await db.batch([
-        ['INSERT INTO users (email, name, password_hash) VALUES (?, ?, ?)', email, name, hashPassword(password)],
+        ['INSERT INTO users (email, name, password_hash) VALUES (?, ?, ?) RETURNING id', email, name, hashPassword(password)],
         ['INSERT INTO profiles (user_id) SELECT id FROM users WHERE email = ?', email],
       ]);
-      userId = created.lastInsertRowid;
+      userId = created.rows[0].id;
     } catch (err) {
       if (/UNIQUE/i.test(String(err.message))) throw taken; // aynı anda iki kayıt
       throw err;
@@ -308,10 +308,10 @@ export function createApp({ app = express(), db: dbSource, ai }) {
     }
     await db.run(`
       INSERT INTO profiles (user_id, gender, birth_date, height_cm, activity_level, goal, target_weight_kg, weekly_rate_kg, calorie_goal, protein_pct, carbs_pct, fat_pct, updated_at)
-      VALUES (@user_id, @gender, @birth_date, @height_cm, @activity_level, @goal, @target_weight_kg, @weekly_rate_kg, @calorie_goal, @protein_pct, @carbs_pct, @fat_pct, datetime('now'))
+      VALUES (@user_id, @gender, @birth_date, @height_cm, @activity_level, @goal, @target_weight_kg, @weekly_rate_kg, @calorie_goal, @protein_pct, @carbs_pct, @fat_pct, CURRENT_TIMESTAMP)
       ON CONFLICT(user_id) DO UPDATE SET gender=@gender, birth_date=@birth_date, height_cm=@height_cm, activity_level=@activity_level,
         goal=@goal, target_weight_kg=@target_weight_kg, weekly_rate_kg=@weekly_rate_kg, calorie_goal=@calorie_goal,
-        protein_pct=@protein_pct, carbs_pct=@carbs_pct, fat_pct=@fat_pct, updated_at=datetime('now')
+        protein_pct=@protein_pct, carbs_pct=@carbs_pct, fat_pct=@fat_pct, updated_at=CURRENT_TIMESTAMP
     `, { user_id: req.user.id, ...values });
     const [profile, targets] = await Promise.all([getProfile(db, req.user.id), targetsFor(req.user.id)]);
     res.json({ user: req.user, profile, targets });
@@ -433,10 +433,10 @@ export function createApp({ app = express(), db: dbSource, ai }) {
     const duplicate = new HttpError(409, 'Bu adla bir özel besinin zaten var.');
     if (await db.get('SELECT 1 FROM custom_foods WHERE user_id = ? AND name = ?', req.user.id, name)) throw duplicate;
     try {
-      const { lastInsertRowid } = await db.run(`
+      const { rows } = await db.run(`
         INSERT INTO custom_foods (user_id, name, kcal, protein_g, carbs_g, fat_g, fiber_g, portion_g, portion_label)
-        VALUES (@user_id, @name, @kcal, @protein_g, @carbs_g, @fat_g, @fiber_g, @portion_g, @portion_label)`, row);
-      res.status(201).json({ food: customToFood({ id: lastInsertRowid, ...row }) });
+        VALUES (@user_id, @name, @kcal, @protein_g, @carbs_g, @fat_g, @fiber_g, @portion_g, @portion_label) RETURNING id`, row);
+      res.status(201).json({ food: customToFood({ id: rows[0].id, ...row }) });
     } catch (err) {
       if (/UNIQUE/i.test(String(err.message))) throw duplicate;
       throw err;

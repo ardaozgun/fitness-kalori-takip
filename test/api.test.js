@@ -32,26 +32,43 @@ let server;
 let base;
 let disabledServer;
 let disabledBase;
+const openedDbs = [];
+
+// TEST_DATABASE_URL=postgresql://… verilirse testler PostgreSQL (Supabase ile aynı motor) üzerinde koşar
+const PG_URL = process.env.TEST_DATABASE_URL;
+async function freshDb() {
+  const db = PG_URL ? await openDatabase({ kind: 'postgres', url: PG_URL }) : await openDatabase(':memory:');
+  openedDbs.push(db);
+  return db;
+}
 
 before(async () => {
+  if (PG_URL) {
+    const { default: pg } = await import('pg');
+    const c = new pg.Client({ connectionString: PG_URL });
+    await c.connect();
+    await c.query('DROP TABLE IF EXISTS body_metrics, custom_foods, entries, meal_photos, profiles, sessions, users CASCADE');
+    await c.end();
+  }
   const listen = (app) => new Promise((resolve) => {
     const s = app.listen(0, '127.0.0.1', () => resolve(s));
   });
-  server = await listen(createApp({ db: openDatabase(':memory:'), ai: createAI({ client: fakeClient, foods: FOODS, model: 'test' }) }));
+  server = await listen(createApp({ db: await freshDb(), ai: createAI({ client: fakeClient, foods: FOODS, model: 'test' }) }));
   base = `http://127.0.0.1:${server.address().port}`;
   const prevKey = process.env.ANTHROPIC_API_KEY;
   const prevToken = process.env.ANTHROPIC_AUTH_TOKEN;
   delete process.env.ANTHROPIC_API_KEY;
   delete process.env.ANTHROPIC_AUTH_TOKEN;
-  disabledServer = await listen(createApp({ db: openDatabase(':memory:'), ai: createAI({ foods: FOODS }) }));
+  disabledServer = await listen(createApp({ db: await freshDb(), ai: createAI({ foods: FOODS }) }));
   if (prevKey !== undefined) process.env.ANTHROPIC_API_KEY = prevKey;
   if (prevToken !== undefined) process.env.ANTHROPIC_AUTH_TOKEN = prevToken;
   disabledBase = `http://127.0.0.1:${disabledServer.address().port}`;
 });
 
-after(() => {
+after(async () => {
   server.close();
   disabledServer.close();
+  await Promise.all(openedDbs.map((d) => d.close?.()));
 });
 
 function client(root = () => base) {
@@ -269,7 +286,7 @@ test('Vercel\'de veritabanı ayarlanmamışsa anlaşılır hata verir', async ()
   try {
     const res = await fetch(`http://127.0.0.1:${s.address().port}/api/auth/me`);
     assert.equal(res.status, 503);
-    assert.match((await res.json()).error, /Turso/);
+    assert.match((await res.json()).error, /DATABASE_URL/);
   } finally {
     s.close();
   }
@@ -277,6 +294,16 @@ test('Vercel\'de veritabanı ayarlanmamışsa anlaşılır hata verir', async ()
 
 test('Turso adresi verilince uzak bağlantı seçilir', () => {
   const cfg = databaseConfig({ TURSO_DATABASE_URL: 'libsql://ornek.turso.io', TURSO_AUTH_TOKEN: 'x', VERCEL: '1' });
-  assert.deepEqual(cfg, { url: 'libsql://ornek.turso.io', authToken: 'x', remote: true });
+  assert.deepEqual(cfg, { kind: 'libsql', url: 'libsql://ornek.turso.io', authToken: 'x', remote: true });
   assert.equal(databaseConfig({}, '/proje').url, 'file:/proje/data/kalori.db');
+});
+
+test('Supabase/PostgreSQL adresi seçilir ve sorgular çevrilir', async () => {
+  const supa = 'postgresql://postgres.abc:sifre@aws-0-eu-central-1.pooler.supabase.com:6543/postgres';
+  assert.equal(databaseConfig({ DATABASE_URL: ` ${supa} `, VERCEL: '1' }).kind, 'postgres');
+  assert.equal(databaseConfig({ POSTGRES_URL: supa }).url, supa);
+  assert.match(databaseConfig({ DATABASE_URL: 'https://abc.supabase.co', VERCEL: '1' }).error, /postgresql/);
+  const { toPostgres } = await import('../src/db.js');
+  assert.deepEqual(toPostgres('SELECT * FROM t WHERE a = ? AND b IN (?, ?)', [1, 'x', undefined]), { text: 'SELECT * FROM t WHERE a = $1 AND b IN ($2, $3)', values: [1, 'x', null] });
+  assert.deepEqual(toPostgres('UPDATE t SET a=@a, b=@b WHERE id=@id AND a<>@a', [{ id: 3, a: true, b: 'y' }]), { text: 'UPDATE t SET a=$1, b=$2 WHERE id=$3 AND a<>$1', values: [1, 'y', 3] });
 });

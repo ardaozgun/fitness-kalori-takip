@@ -23,25 +23,24 @@ Kalori, makro, kilo ve vücut yağ oranı takip uygulaması. Her kullanıcı ken
   - kişiye özel öneriler (ör. protein düşük, hafta sonu fazla yiyorsun)
 - Mobil uyumlu arayüz, açık ve koyu tema.
 
-## İnternette yayınlama (Vercel + Turso)
+## İnternette yayınlama (Vercel + Supabase)
 
-Vercel'de sunucunun diski kalıcı değildir, bu yüzden kullanıcı hesapları ve kayıtlar **Turso** bulut veritabanında tutulur. Turso, SQLite uyumludur ve ücretsiz planı vardır. Kurulum yaklaşık 5 dakika sürer.
+Vercel'de sunucunun diski kalıcı değildir. Bu yüzden kullanıcı hesapları ve kayıtlar bir bulut veritabanında tutulur; önerilen seçenek **Supabase**'tir (PostgreSQL, ücretsiz plan). Tablolar ilk istekte kendiliğinden oluşur.
 
-1. **Projeyi Vercel'e aktar:** [vercel.com](https://vercel.com) → GitHub ile giriş yap → **Add New… → Project** → `fitness-kalori-takip` deposunu seçip **Import**'a bas.
-   - Framework Preset "Express" olarak gelir; build ayarlarına dokunma.
-   - **Deploy**'a bas.
-   - İlk açılışta "Veritabanı ayarlanmamış" uyarısı görmen normaldir.
-2. **Veritabanını bağla:** Vercel'de proje sayfası → **Storage** sekmesi → **Create Database** → **Turso** (Serverless SQLite) → ücretsiz plan → oluştur → projeye **Connect**.
-   - Bu adım `TURSO_DATABASE_URL` ve `TURSO_AUTH_TOKEN` değişkenlerini otomatik ekler.
-   - "Custom prefix" sorulursa boş bırak.
-   - Tablolar ilk istekte kendiliğinden oluşur.
-3. **Fotoğraf analizi (isteğe bağlı):** **Settings → Environment Variables** → `ANTHROPIC_API_KEY` değişkenini ekle.
-4. **Yeniden yayınla:** **Deployments** → en son deploy → **⋯** → **Redeploy**. Yeni değişkenler ancak yeniden yayında etkin olur.
-5. `https://<proje-adın>.vercel.app` adresini aç ve kayıt ol. Telefondan da aynı adresle girilir. Site HTTPS olduğu için tarayıcı içi kamera da çalışır.
+1. **Projeyi Vercel'e aktar:** [vercel.com](https://vercel.com) → **Add New… → Project** → `fitness-kalori-takip` → **Import** → **Deploy**. Ayarlara dokunma. Veritabanı bağlanana kadar "Veritabanı ayarlanmamış" uyarısı görmen normaldir.
+2. **Supabase bağlantı adresini al:** [supabase.com](https://supabase.com) → projen (yoksa **New project**; şifreyi not al) → üstteki **Connect** düğmesi.
+   - **Transaction pooler** bölümündeki adresi kopyala. Şuna benzer: `postgresql://postgres.abcd:[YOUR-PASSWORD]@aws-0-eu-central-1.pooler.supabase.com:6543/postgres`
+   - `[YOUR-PASSWORD]` kısmını köşeli parantezlerle birlikte silip yerine veritabanı şifreni yaz.
+   - Şifreni hatırlamıyorsan: **Project Settings → Database → Reset database password**. Yeni şifre yalnızca harf ve rakamdan oluşsun.
+   - "Direct connection" adresini kullanma; Vercel ona bağlanamaz.
+3. **Vercel'e ekle:** proje → **Settings → Environment Variables** → Key: `DATABASE_URL`, Value: az önce düzenlediğin adres → **Save**.
+4. **Fotoğraf analizi (isteğe bağlı):** aynı yere `ANTHROPIC_API_KEY` ekle.
+5. **Yeniden yayınla:** **Deployments** → en üstteki yayın → **⋯** → **Redeploy**. Yeni değişkenler ancak yeniden yayında etkin olur.
+6. `https://<proje-adın>.vercel.app` adresini aç ve kayıt ol. Telefondan da aynı adresle girilir; site HTTPS olduğu için tarayıcı içi kamera da çalışır.
 
-> Storage listesinde Turso yoksa [turso.tech](https://turso.tech) üzerinden ücretsiz bir veritabanı aç. Ardından Vercel'de **Settings → Environment Variables** kısmına iki değişkeni elle ekle:
-> - `TURSO_DATABASE_URL`: `libsql://...` ile başlayan adres
-> - `TURSO_AUTH_TOKEN`: veritabanı token'ı
+Kayıtları Supabase'de **Table Editor** bölümünden görebilirsin. Tablolarda Row Level Security açıktır; bu sayede Supabase'in herkese açık API'si bu tablolara erişemez, uygulamanın kendi bağlantısı ise normal çalışır.
+
+> **Alternatifler:** Vercel'de **Storage → Create Database → Supabase** ile yeni bir Supabase projesi oluşturup bağlarsan adres (`POSTGRES_URL`) otomatik eklenir. Turso kullanmak istersen `TURSO_DATABASE_URL` ve `TURSO_AUTH_TOKEN` değişkenleri de desteklenir.
 
 GitHub'a her push'tan sonra Vercel siteyi otomatik günceller.
 
@@ -57,7 +56,7 @@ npm install
 npm start
 ```
 
-Ardından tarayıcıda **http://localhost:3000** adresini aç. Yerelde veritabanı `data/kalori.db` dosyasıdır ve ilk çalıştırmada kendiliğinden oluşur. `.env` içine `TURSO_DATABASE_URL` ve `TURSO_AUTH_TOKEN` yazarsan yerelde de canlı veritabanını kullanırsın.
+Ardından tarayıcıda **http://localhost:3000** adresini aç. Yerelde veritabanı `data/kalori.db` dosyasıdır ve ilk çalıştırmada kendiliğinden oluşur. `.env` içine `DATABASE_URL` yazarsan yerelde de canlı (Supabase) veritabanını kullanırsın.
 
 ### Fotoğraftan yemek tanımayı açmak
 
@@ -76,11 +75,12 @@ Vercel'de yayınladıysan telefondan `https://<proje-adın>.vercel.app` adresine
 
 | Değişken | Varsayılan | Açıklama |
 |---|---|---|
-| `TURSO_DATABASE_URL` | — | Turso veritabanı adresi (`libsql://…`). Vercel'de zorunlu |
-| `TURSO_AUTH_TOKEN` | — | Turso erişim token'ı |
+| `DATABASE_URL` | — | Supabase/PostgreSQL bağlantı adresi (`postgresql://…`). Vercel'de bu ya da Turso zorunlu |
+| `POSTGRES_URL` | — | Vercel'in Supabase entegrasyonunun eklediği adres (otomatik tanınır) |
+| `TURSO_DATABASE_URL` / `TURSO_AUTH_TOKEN` | — | Supabase yerine Turso kullanılacaksa |
 | `ANTHROPIC_API_KEY` | — | Fotoğraf analizi ve yapay zeka yedeği için |
 | `PORT` | `3000` | Sunucu portu (yalnızca yerel) |
-| `DB_FILE` | `data/kalori.db` | Turso tanımlı değilken kullanılan yerel SQLite dosyası |
+| `DB_FILE` | `data/kalori.db` | Bulut veritabanı tanımlı değilken kullanılan yerel SQLite dosyası |
 | `AI_MODEL` | `claude-opus-5-5` | Kullanılacak Claude modeli |
 | `TRUST_PROXY` | `loopback` | Ters vekil (reverse proxy) arkasında çalışırken Express `trust proxy` ayarı |
 
@@ -90,12 +90,19 @@ Vercel'de yayınladıysan telefondan `https://<proje-adın>.vercel.app` adresine
 npm test
 ```
 
+Aynı testleri bir PostgreSQL veritabanında çalıştırmak için (tabloları silip yeniden oluşturur, canlı veritabanında çalıştırma):
+
+```bash
+TEST_DATABASE_URL=postgresql://kullanici:sifre@localhost:5432/test_db npm test
+```
+
 Testler şunları kapsar:
 
 - yazım hatası düzeltme (*rkmek, yumrta, peynr, lahmacn…*)
 - miktar ve birim ayrıştırma
 - BMR, TDEE, US Navy ve hedef hesapları
 - API davranışı: kullanıcılar arası veri izolasyonu, sunucu tarafında besin hesabı ve sahte bir Claude istemcisiyle fotoğraf/metin analizi
+- veritabanı yapılandırması ve SQLite → PostgreSQL sorgu çevirisi
 
 ## Proje yapısı
 
@@ -105,7 +112,7 @@ vercel.json            → Vercel güvenlik başlıkları
 src/
   create-app.js        → Express API (kimlik doğrulama, kayıtlar, ölçümler, analiz, fotoğraf)
   auth.js              → scrypt şifre özeti, oturum çerezi, deneme sınırı
-  db.js                → veritabanı katmanı (yerelde SQLite dosyası, Vercel'de Turso) ve şema
+  db.js                → veritabanı katmanı (yerelde SQLite, Vercel'de Supabase/PostgreSQL veya Turso) ve şema
   foods-data.js        → Türk mutfağı ağırlıklı besin veritabanı (100 g değerleri + porsiyonlar)
   fuzzy.js             → yazım hatasına dayanıklı arama (Türkçe Q klavye komşulukları, ek soyma)
   parser.js            → "2 dilim ekmek" gibi serbest metni ayrıştırma
