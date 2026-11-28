@@ -1,0 +1,101 @@
+import crypto from 'node:crypto';
+
+const SESSION_COOKIE = 'kt_session';
+const SESSION_TTL_MS = 30 * 24 * 60 * 60 * 1000; // 30 gün
+const SCRYPT_PARAMS = { N: 16384, r: 8, p: 1, maxmem: 64 * 1024 * 1024 };
+
+export function hashPassword(password) {
+  const salt = crypto.randomBytes(16);
+  const hash = crypto.scryptSync(password, salt, 64, SCRYPT_PARAMS);
+  return `scrypt$${salt.toString('base64')}$${hash.toString('base64')}`;
+}
+
+export function verifyPassword(password, stored) {
+  const [scheme, saltB64, hashB64] = String(stored).split('$');
+  if (scheme !== 'scrypt' || !saltB64 || !hashB64) return false;
+  const expected = Buffer.from(hashB64, 'base64');
+  const actual = crypto.scryptSync(password, Buffer.from(saltB64, 'base64'), expected.length, SCRYPT_PARAMS);
+  return crypto.timingSafeEqual(expected, actual);
+}
+
+const sha256 = (value) => crypto.createHash('sha256').update(value).digest('hex');
+
+export function parseCookies(header = '') {
+  const out = {};
+  for (const part of header.split(';')) {
+    const idx = part.indexOf('=');
+    if (idx < 0) continue;
+    const key = part.slice(0, idx).trim();
+    if (!key) continue;
+    try {
+      out[key] = decodeURIComponent(part.slice(idx + 1).trim());
+    } catch {
+      out[key] = part.slice(idx + 1).trim();
+    }
+  }
+  return out;
+}
+
+function cookieOptions(req) {
+  const secure = req.secure || req.headers['x-forwarded-proto'] === 'https';
+  return { httpOnly: true, sameSite: 'lax', secure, path: '/', maxAge: SESSION_TTL_MS };
+}
+
+export function createSession(db, req, res, userId) {
+  const token = crypto.randomBytes(32).toString('base64url');
+  db.prepare('INSERT INTO sessions (token_hash, user_id, expires_at) VALUES (?, ?, ?)')
+    .run(sha256(token), userId, Date.now() + SESSION_TTL_MS);
+  // süresi dolmuş oturumları ara ara temizle
+  db.prepare('DELETE FROM sessions WHERE expires_at < ?').run(Date.now());
+  res.cookie(SESSION_COOKIE, token, cookieOptions(req));
+}
+
+export function destroySession(db, req, res) {
+  const token = parseCookies(req.headers.cookie)[SESSION_COOKIE];
+  if (token) db.prepare('DELETE FROM sessions WHERE token_hash = ?').run(sha256(token));
+  const { maxAge, ...opts } = cookieOptions(req);
+  res.clearCookie(SESSION_COOKIE, opts);
+}
+
+/** req.user'ı (varsa) doldurur. */
+export function sessionMiddleware(db) {
+  const findSession = db.prepare(`
+    SELECT u.id, u.email, u.name, s.expires_at
+    FROM sessions s JOIN users u ON u.id = s.user_id
+    WHERE s.token_hash = ?`);
+  return (req, _res, next) => {
+    const token = parseCookies(req.headers.cookie)[SESSION_COOKIE];
+    if (token) {
+      const row = findSession.get(sha256(token));
+      if (row && row.expires_at > Date.now()) {
+        req.user = { id: row.id, email: row.email, name: row.name };
+      }
+    }
+    next();
+  };
+}
+
+export function requireAuth(req, res, next) {
+  if (!req.user) return res.status(401).json({ error: 'Lütfen giriş yapın.' });
+  next();
+}
+
+/** Basit bellek içi deneme sınırlayıcı (giriş/kayıt kaba kuvvete karşı). */
+export function rateLimiter({ windowMs, max }) {
+  const hits = new Map();
+  return (req, res, next) => {
+    const key = req.ip;
+    const now = Date.now();
+    const entry = hits.get(key);
+    if (!entry || entry.reset < now) {
+      hits.set(key, { count: 1, reset: now + windowMs });
+    } else if (++entry.count > max) {
+      res.set('Retry-After', String(Math.ceil((entry.reset - now) / 1000)));
+      return res.status(429).json({ error: 'Çok fazla deneme yaptınız. Lütfen biraz bekleyip tekrar deneyin.' });
+    }
+    if (hits.size > 10_000) {
+      for (const [k, v] of hits) if (v.reset < now) hits.delete(k);
+    }
+    next();
+  };
+}

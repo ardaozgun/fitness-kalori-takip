@@ -1,0 +1,22 @@
+{
+  "name": "fitness-kalori-takip",
+  "version": "1.0.0",
+  "description": "Kalori, makro, kilo ve yağ oranı takip uygulaması — fotoğraftan yemek tanıma ve yazım hatasına dayanıklı manuel giriş",
+  "type": "module",
+  "main": "server.js",
+  "scripts": {
+    "start": "node server.js",
+    "dev": "node --watch server.js",
+    "test": "node --test \"test/*.test.js\""
+  },
+  "engines": {
+    "node": ">=20.12"
+  },
+  "license": "MIT",
+  "dependencies": {
+    "@anthropic-ai/sdk": "^1.14.0",
+    "better-sqlite3": "^13.2.0",
+    "chart.js": "^4.6.2",
+    "express": "^5.3.0"
+  }
+}

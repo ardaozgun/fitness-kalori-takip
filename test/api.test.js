@@ -1,0 +1,262 @@
+import { test, before, after } from 'node:test';
+import assert from 'node:assert/strict';
+import { openDatabase } from '../src/db.js';
+import { createApp } from '../src/app.js';
+import { createAI } from '../src/ai.js';
+import { FOODS } from '../src/foods-data.js';
+
+const fakeClient = {
+  calls: [],
+  beta: {
+    messages: {
+      async create(params) {
+        fakeClient.calls.push(params);
+        const photo = Array.isArray(params.messages[0].content);
+        const payload = photo
+          ? {
+            is_food: true,
+            summary: 'Pilav ve tavuk',
+            items: [
+              { name_tr: 'Pirinç pilavı', estimated_grams: 180, portion_description: '1 porsiyon', confidence: 0.9, kcal_per_100g: 999, protein_per_100g: 3, carbs_per_100g: 30, fat_per_100g: 3, fiber_per_100g: 0 },
+              { name_tr: 'Ev yapımı acılı ezme', estimated_grams: 60, portion_description: '2 yemek kaşığı', confidence: 0.6, kcal_per_100g: 2000, protein_per_100g: 2, carbs_per_100g: 8, fat_per_100g: 5, fiber_per_100g: 2 },
+            ],
+          }
+          : { items: [{ original_text: 'zzqq', name_tr: 'Kombucha', estimated_grams: 250, portion_description: '1 şişe', confidence: 0.7, kcal_per_100g: 15, protein_per_100g: 0, carbs_per_100g: 3.5, fat_per_100g: 0, fiber_per_100g: 0 }] };
+        return { stop_reason: 'end_turn', content: [{ type: 'text', text: JSON.stringify(payload) }] };
+      },
+    },
+  },
+};
+
+let server;
+let base;
+let disabledServer;
+let disabledBase;
+
+before(async () => {
+  const listen = (app) => new Promise((resolve) => {
+    const s = app.listen(0, '127.0.0.1', () => resolve(s));
+  });
+  server = await listen(createApp({ db: openDatabase(':memory:'), ai: createAI({ client: fakeClient, foods: FOODS, model: 'test' }) }));
+  base = `http://127.0.0.1:${server.address().port}`;
+  const prevKey = process.env.ANTHROPIC_API_KEY;
+  const prevToken = process.env.ANTHROPIC_AUTH_TOKEN;
+  delete process.env.ANTHROPIC_API_KEY;
+  delete process.env.ANTHROPIC_AUTH_TOKEN;
+  disabledServer = await listen(createApp({ db: openDatabase(':memory:'), ai: createAI({ foods: FOODS }) }));
+  if (prevKey !== undefined) process.env.ANTHROPIC_API_KEY = prevKey;
+  if (prevToken !== undefined) process.env.ANTHROPIC_AUTH_TOKEN = prevToken;
+  disabledBase = `http://127.0.0.1:${disabledServer.address().port}`;
+});
+
+after(() => {
+  server.close();
+  disabledServer.close();
+});
+
+function client(root = () => base) {
+  let cookie = '';
+  return async (path, { method = 'GET', body, headers = {} } = {}) => {
+    const res = await fetch(`${root()}/api${path}`, {
+      method,
+      headers: { ...(body !== undefined ? { 'Content-Type': 'application/json' } : {}), ...(cookie ? { cookie } : {}), ...headers },
+      body: body === undefined ? undefined : typeof body === 'string' ? body : JSON.stringify(body),
+    });
+    const set = res.headers.get('set-cookie');
+    if (set) cookie = set.split(';')[0];
+    const data = await res.json().catch(() => null);
+    return { status: res.status, data, headers: res.headers };
+  };
+}
+
+const today = new Date().toISOString().slice(0, 10);
+
+test('kayıt, giriş, çıkış ve yetkisiz erişim', async () => {
+  const api = client();
+  assert.equal((await api('/entries')).status, 401);
+  const reg = await api('/auth/register', { method: 'POST', body: { name: 'Ali', email: 'Ali@Test.com', password: '123456' } });
+  assert.equal(reg.status, 201);
+  assert.match(reg.headers.get('set-cookie'), /HttpOnly/i);
+  assert.equal(reg.data.user.email, 'ali@test.com');
+  assert.equal((await api('/auth/register', { method: 'POST', body: { name: 'Ali', email: 'ali@test.com', password: '123456' } })).status, 409);
+  assert.equal((await api('/auth/me')).data.user.name, 'Ali');
+  assert.equal((await api('/auth/logout', { method: 'POST' })).status, 200);
+  assert.equal((await api('/auth/me')).data.user, null);
+  assert.equal((await api('/auth/login', { method: 'POST', body: { email: 'ali@test.com', password: 'yanlis' } })).status, 401);
+  assert.equal((await api('/auth/login', { method: 'POST', body: { email: 'ali@test.com', password: '123456' } })).status, 200);
+  assert.equal((await api('/entries')).status, 200);
+});
+
+test('kısa şifre ve geçersiz e-posta reddedilir', async () => {
+  const api = client();
+  assert.equal((await api('/auth/register', { method: 'POST', body: { name: 'Ay', email: 'x@y.co', password: '123' } })).status, 400);
+  assert.equal((await api('/auth/register', { method: 'POST', body: { name: 'Ay', email: 'gecersiz', password: '123456' } })).status, 400);
+});
+
+test('JSON olmayan gövde reddedilir (CSRF önlemi)', async () => {
+  const res = await fetch(`${base}/api/auth/login`, { method: 'POST', headers: { 'Content-Type': 'text/plain' }, body: 'email=a' });
+  assert.equal(res.status, 415);
+});
+
+test('kayıt ekleme: besin değerleri sunucuda hesaplanır', async () => {
+  const api = client();
+  await api('/auth/register', { method: 'POST', body: { name: 'Veli', email: 'veli@test.com', password: '123456' } });
+  const res = await api('/entries', {
+    method: 'POST',
+    body: {
+      date: today,
+      meal: 'breakfast',
+      items: [
+        // istemcinin gönderdiği sahte değerler yok sayılır
+        { food_key: 'ekmek', grams: 50, per100: { kcal: 1, protein: 0, carbs: 0, fat: 0 } },
+        { name: 'Ev yapımı reçel', grams: 20, per100: { kcal: 250, protein: 0, carbs: 62, fat: 0 } },
+      ],
+    },
+  });
+  assert.equal(res.status, 201);
+  const [bread, jam] = res.data.entries;
+  assert.equal(bread.kcal, 132.5);
+  assert.equal(bread.name, 'Ekmek (beyaz)');
+  assert.equal(jam.kcal, 50);
+  assert.equal(res.data.totals.kcal, 182.5);
+
+  // değerleri olmayan bilinmeyen kalem reddedilir
+  assert.equal((await api('/entries', { method: 'POST', body: { date: today, meal: 'lunch', items: [{ name: 'gizemli', grams: 10 }] } })).status, 400);
+
+  // gram güncellemesi orantılı yeniden hesaplar
+  const patched = await api(`/entries/${bread.id}`, { method: 'PATCH', body: { grams: 100 } });
+  assert.equal(patched.data.entries.find((e) => e.id === bread.id).kcal, 265);
+});
+
+test('kullanıcılar birbirinin verisini göremez ve değiştiremez', async () => {
+  const a = client();
+  const b = client();
+  await a('/auth/register', { method: 'POST', body: { name: 'Ayşe', email: 'ayse@test.com', password: '123456' } });
+  await b('/auth/register', { method: 'POST', body: { name: 'Burak', email: 'burak@test.com', password: '123456' } });
+
+  const created = await a('/entries', { method: 'POST', body: { date: today, meal: 'lunch', items: [{ food_key: 'lahmacun', grams: 130 }] } });
+  const entryId = created.data.entries[0].id;
+  await a('/body', { method: 'POST', body: { date: today, weight_kg: 60 } });
+  const custom = await a('/foods/custom', { method: 'POST', body: { name: 'Annemin keki', kcal: 380 } });
+  assert.equal(custom.status, 201);
+
+  const bDay = await b(`/entries?date=${today}`);
+  assert.equal(bDay.data.entries.length, 0);
+  assert.equal((await b(`/entries/${entryId}`, { method: 'DELETE' })).status, 404);
+  assert.equal((await b(`/entries/${entryId}`, { method: 'PATCH', body: { grams: 1 } })).status, 404);
+  assert.equal((await b('/body')).data.items.length, 0);
+  assert.equal((await b(`/foods/item/${custom.data.food.key}`)).status, 404);
+  assert.equal((await b('/foods/search?q=annemin keki')).data.results.some((r) => r.custom), false);
+  // B, A'nın özel besinini anahtarıyla kaydedemez
+  const sneaky = await b('/entries', { method: 'POST', body: { date: today, meal: 'snack', items: [{ food_key: custom.data.food.key, grams: 100 }] } });
+  assert.equal(sneaky.status, 400);
+
+  // A'nın verisi yerinde
+  assert.equal((await a(`/entries?date=${today}`)).data.entries.length, 1);
+  assert.equal((await a('/foods/search?q=anemin kek')).data.results[0].name, 'Annemin keki');
+});
+
+test('profil → hedefler, vücut ölçümü güncelleme, analiz', async () => {
+  const api = client();
+  await api('/auth/register', { method: 'POST', body: { name: 'Can', email: 'can@test.com', password: '123456' } });
+  const prof = await api('/profile', {
+    method: 'PUT',
+    body: { gender: 'male', birth_date: '1995-06-01', height_cm: 180, activity_level: 'moderate', goal: 'lose', target_weight_kg: 78, weekly_rate_kg: 0.5 },
+  });
+  assert.equal(prof.status, 200);
+  assert.ok(prof.data.targets.missing.includes('kilo'));
+  assert.equal((await api('/profile', { method: 'PUT', body: { protein_pct: 50, carbs_pct: 40, fat_pct: 30 } })).status, 400);
+
+  const addDays = (n) => { const d = new Date(`${today}T00:00:00Z`); d.setUTCDate(d.getUTCDate() + n); return d.toISOString().slice(0, 10); };
+  for (let i = 20; i >= 0; i -= 2) {
+    await api('/body', { method: 'POST', body: { date: addDays(-i), weight_kg: 86 - (20 - i) * 0.07, waist_cm: 95, neck_cm: 40 } });
+  }
+  // aynı gün tekrar → güncelleme
+  const again = await api('/body', { method: 'POST', body: { date: today, weight_kg: 84.5, body_fat_pct: 22 } });
+  assert.equal(again.data.item.weight_kg, 84.5);
+  const list = await api('/body');
+  assert.equal(list.data.items.filter((r) => r.date === today).length, 1);
+  assert.ok(list.data.items[1].navy_body_fat_pct > 15);
+  assert.equal(list.data.targets.bmr_method.startsWith('Katch'), true);
+
+  for (let i = 13; i >= 0; i--) {
+    await api('/entries', { method: 'POST', body: { date: addDays(-i), meal: 'dinner', items: [{ food_key: 'kofte', grams: 200 }, { food_key: 'pirinc_pilavi', grams: 300 }] } });
+  }
+  const a = await api(`/analytics?days=30&end=${today}`);
+  assert.equal(a.status, 200);
+  assert.equal(a.data.logged_days, 14);
+  assert.equal(a.data.streak, 14);
+  assert.equal(a.data.daily.length, 30);
+  assert.equal(a.data.top_foods[0].name, 'Köfte (ızgara)');
+  assert.ok(a.data.weight.weekly_rate < 0);
+  assert.ok(a.data.energy.estimated_tdee > 0);
+  assert.ok(a.data.insights.length > 0);
+  assert.equal(a.data.meals.find((m) => m.meal === 'dinner').pct, 100);
+});
+
+test('metin ayrıştırma: yazım düzeltme ve yapay zeka yedeği', async () => {
+  const api = client();
+  await api('/auth/register', { method: 'POST', body: { name: 'Deniz', email: 'deniz@test.com', password: '123456' } });
+  const res = await api('/foods/parse', { method: 'POST', body: { text: 'kahvaltıda 2 dilim rkmek ve zzqq' } });
+  assert.equal(res.status, 200);
+  assert.equal(res.data.meal, 'breakfast');
+  assert.equal(res.data.ai_used, true);
+  const bread = res.data.items.find((i) => i.food_key === 'ekmek');
+  assert.equal(bread.grams, 50);
+  assert.equal(bread.corrected, true);
+  const ai = res.data.items.find((i) => i.source === 'ai_text');
+  assert.equal(ai.name, 'Kombucha');
+  assert.equal(ai.estimated, true);
+});
+
+test('fotoğraf analizi: veritabanı eşleşmesi ve değer sınırlama', async () => {
+  const api = client();
+  await api('/auth/register', { method: 'POST', body: { name: 'Ece', email: 'ece@test.com', password: '123456' } });
+  assert.equal((await api('/ai/photo', { method: 'POST', body: { image: 'data:text/plain;base64,aGVsbG8=' } })).status, 400);
+  const image = `data:image/jpeg;base64,${Buffer.from('fake-jpeg').toString('base64')}`;
+  const res = await api('/ai/photo', { method: 'POST', body: { image, note: 'yarısını yedim' } });
+  assert.equal(res.status, 200);
+  const [rice, ezme] = res.data.items;
+  // eşleşen kalemde yapay zekanın 999 kcal tahmini değil, veritabanı değeri kullanılır
+  assert.equal(rice.food_key, 'pirinc_pilavi');
+  assert.equal(rice.per100.kcal, 165);
+  assert.equal(ezme.food_key, null);
+  assert.equal(ezme.per100.kcal, 950); // mantıksız tahmin sınırlandı
+  const sent = fakeClient.calls.at(-1);
+  assert.equal(sent.messages[0].content[0].type, 'image');
+  assert.equal(sent.messages[0].content[0].source.media_type, 'image/jpeg');
+  assert.match(sent.messages[0].content[1].text, /yarısını yedim/);
+  assert.equal(sent.output_config.format.type, 'json_schema');
+
+  // önizlemeyle kaydet → günlükte fotoğraf görünür
+  const saved = await api('/entries', {
+    method: 'POST',
+    body: { date: today, meal: 'lunch', photo: image, items: res.data.items.map((i) => ({ food_key: i.food_key, name: i.name, grams: i.grams, per100: i.per100, source: 'photo' })) },
+  });
+  assert.equal(saved.status, 201);
+  assert.equal(saved.data.photos.length, 1);
+  assert.ok(saved.data.entries.every((e) => e.photo_id === saved.data.photos[0].id));
+});
+
+test('API anahtarı yoksa fotoğraf analizi kapalıdır ama yerel ayrıştırma çalışır', async () => {
+  const api = client(() => disabledBase);
+  const me = await api('/auth/me');
+  assert.equal(me.data.ai_enabled, false);
+  await api('/auth/register', { method: 'POST', body: { name: 'Fırat', email: 'firat@test.com', password: '123456' } });
+  const image = `data:image/png;base64,${Buffer.from('x').toString('base64')}`;
+  assert.equal((await api('/ai/photo', { method: 'POST', body: { image } })).status, 503);
+  const parsed = await api('/foods/parse', { method: 'POST', body: { text: '1 kase yogrt' } });
+  assert.equal(parsed.data.ai_used, false);
+  assert.equal(parsed.data.items[0].food_key, 'yogurt');
+  assert.equal(parsed.data.items[0].grams, 200);
+});
+
+test('hesap silme tüm veriyi kaldırır', async () => {
+  const api = client();
+  await api('/auth/register', { method: 'POST', body: { name: 'Gül', email: 'gul@test.com', password: '123456' } });
+  await api('/entries', { method: 'POST', body: { date: today, meal: 'snack', items: [{ food_key: 'elma', grams: 170 }] } });
+  assert.equal((await api('/auth/account', { method: 'DELETE', body: { password: 'yanlis1' } })).status, 400);
+  assert.equal((await api('/auth/account', { method: 'DELETE', body: { password: '123456' } })).status, 200);
+  assert.equal((await api('/entries')).status, 401);
+  assert.equal((await api('/auth/login', { method: 'POST', body: { email: 'gul@test.com', password: '123456' } })).status, 401);
+});
