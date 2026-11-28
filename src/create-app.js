@@ -18,6 +18,7 @@ const MEALS = ['breakfast', 'lunch', 'dinner', 'snack'];
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/;
 const DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
 const IMAGE_DATA_URL_RE = /^data:(image\/(?:jpeg|png|webp|gif));base64,([A-Za-z0-9+/=]+)$/;
+export const CSP = "default-src 'self'; img-src 'self' data: blob:; media-src 'self' blob:; style-src 'self' 'unsafe-inline'; script-src 'self'; connect-src 'self'; object-src 'none'; base-uri 'self'; frame-ancestors 'none'; form-action 'self'";
 
 class HttpError extends Error {
   constructor(status, message) {
@@ -115,12 +116,30 @@ function entryOut(row) {
 }
 
 /**
- * @param {{db: import('better-sqlite3').Database, ai: ReturnType<typeof import('./ai.js').createAI>}} deps
+ * Tüm rotaları verilen Express uygulamasına kurar.
+ * @param {{app?: import('express').Express, db: (() => Promise<object>)|Promise<object>|object, ai: ReturnType<typeof import('./ai.js').createAI>}} deps
+ *   db: veritabanı, ona çözülen Promise ya da onu açan fonksiyon. Fonksiyon verilirse bağlantı
+ *   başarısız olduğunda bir sonraki istekte yeniden denenir (sunucusuz ortamda geçici hatalara karşı).
  */
-export function createApp({ db, ai }) {
-  const app = express();
+export function createApp({ app = express(), db: dbSource, ai }) {
+  let db = null;
+  let pending = null;
+  function dbReady() {
+    if (db) return Promise.resolve(db);
+    if (!pending) {
+      pending = Promise.resolve(typeof dbSource === 'function' ? dbSource() : dbSource)
+        .then((d) => { db = d; return d; })
+        .catch((err) => {
+          if (typeof dbSource === 'function') pending = null; // sonraki istekte tekrar dene
+          throw err;
+        });
+    }
+    return pending;
+  }
+  dbReady().catch(() => {}); // erken başlat; hata ilk istekte kullanıcıya iletilir
+
   app.disable('x-powered-by');
-  app.set('trust proxy', process.env.TRUST_PROXY ?? 'loopback');
+  app.set('trust proxy', process.env.TRUST_PROXY ?? (process.env.VERCEL ? true : 'loopback'));
 
   app.use((req, res, next) => {
     res.set({
@@ -128,14 +147,13 @@ export function createApp({ db, ai }) {
       'X-Frame-Options': 'DENY',
       'Referrer-Policy': 'same-origin',
       'Permissions-Policy': 'camera=(self), microphone=(), geolocation=()',
-      'Content-Security-Policy': "default-src 'self'; img-src 'self' data: blob:; media-src 'self' blob:; style-src 'self' 'unsafe-inline'; script-src 'self'; connect-src 'self'; object-src 'none'; base-uri 'self'; frame-ancestors 'none'; form-action 'self'",
+      'Content-Security-Policy': CSP,
     });
     next();
   });
 
-  app.use('/api/ai/photo', express.json({ limit: '12mb' }));
+  app.use('/api/ai/photo', express.json({ limit: '6mb' }));
   app.use(express.json({ limit: '1mb' }));
-  app.use(sessionMiddleware(db));
 
   // Gövdeli tüm API istekleri JSON olmalı (form tabanlı CSRF'e karşı ek önlem)
   app.use('/api', (req, _res, next) => {
@@ -146,43 +164,60 @@ export function createApp({ db, ai }) {
     next();
   });
 
+  // Veritabanı hazır olana kadar bekle (ilk istek / soğuk başlangıç)
+  app.use('/api', async (_req, _res, next) => {
+    try {
+      await dbReady();
+      next();
+    } catch (err) {
+      console.error('Veritabanı açılamadı:', err.message);
+      next(new HttpError(503, err.message.startsWith('Veritabanı') ? err.message : 'Veritabanına bağlanılamadı. Lütfen biraz sonra tekrar deneyin.'));
+    }
+  });
+  app.use('/api', sessionMiddleware(() => db));
+
   const authLimiter = rateLimiter({ windowMs: 15 * 60_000, max: 30 });
 
   // ── Kimlik doğrulama ────────────────────────────────────────────────
-  const insertUser = db.prepare('INSERT INTO users (email, name, password_hash) VALUES (?, ?, ?)');
-  const insertProfile = db.prepare('INSERT INTO profiles (user_id) VALUES (?)');
-  const userByEmail = db.prepare('SELECT * FROM users WHERE email = ?');
   const DUMMY_HASH = hashPassword('zamanlama-esitleme');
+  const userByEmail = (email) => db.get('SELECT * FROM users WHERE email = ?', email);
 
-  app.post('/api/auth/register', authLimiter, (req, res) => {
+  app.post('/api/auth/register', authLimiter, async (req, res) => {
     const name = str(req.body?.name, 'Ad', { min: 2, max: 60 });
     const email = str(req.body?.email, 'E-posta', { min: 1, max: 120 }).toLowerCase();
     const password = typeof req.body?.password === 'string' ? req.body.password : '';
     if (!EMAIL_RE.test(email)) throw bad('Geçerli bir e-posta adresi girin.');
     if (password.length < 6) throw bad('Şifre en az 6 karakter olmalı.');
     if (password.length > 200) throw bad('Şifre çok uzun.');
-    if (userByEmail.get(email)) throw new HttpError(409, 'Bu e-posta ile zaten bir hesap var. Giriş yapmayı deneyin.');
-    const userId = db.transaction(() => {
-      const { lastInsertRowid } = insertUser.run(email, name, hashPassword(password));
-      insertProfile.run(lastInsertRowid);
-      return Number(lastInsertRowid);
-    })();
-    createSession(db, req, res, userId);
+    const taken = new HttpError(409, 'Bu e-posta ile zaten bir hesap var. Giriş yapmayı deneyin.');
+    if (await userByEmail(email)) throw taken;
+    let userId;
+    try {
+      const [created] = await db.batch([
+        ['INSERT INTO users (email, name, password_hash) VALUES (?, ?, ?)', email, name, hashPassword(password)],
+        ['INSERT INTO profiles (user_id) SELECT id FROM users WHERE email = ?', email],
+      ]);
+      userId = created.lastInsertRowid;
+    } catch (err) {
+      if (/UNIQUE/i.test(String(err.message))) throw taken; // aynı anda iki kayıt
+      throw err;
+    }
+    await createSession(db, req, res, userId);
     res.status(201).json({ user: { id: userId, email, name } });
   });
 
-  app.post('/api/auth/login', authLimiter, (req, res) => {
+  app.post('/api/auth/login', authLimiter, async (req, res) => {
     const email = String(req.body?.email || '').trim().toLowerCase();
     const password = String(req.body?.password || '');
-    const user = email ? userByEmail.get(email) : null;
+    const user = email ? await userByEmail(email) : null;
     const ok = verifyPassword(password, user ? user.password_hash : DUMMY_HASH);
     if (!user || !ok) throw new HttpError(401, 'E-posta veya şifre hatalı.');
-    createSession(db, req, res, user.id);
+    await createSession(db, req, res, user.id);
     res.json({ user: { id: user.id, email: user.email, name: user.name } });
   });
 
-  app.post('/api/auth/logout', (req, res) => {
-    destroySession(db, req, res);
+  app.post('/api/auth/logout', async (req, res) => {
+    await destroySession(db, req, res);
     res.json({ ok: true });
   });
 
@@ -190,24 +225,36 @@ export function createApp({ db, ai }) {
     res.json({ user: req.user || null, ai_enabled: ai.enabled });
   });
 
-  app.post('/api/auth/password', requireAuth, authLimiter, (req, res) => {
-    const row = db.prepare('SELECT password_hash FROM users WHERE id = ?').get(req.user.id);
+  app.post('/api/auth/password', requireAuth, authLimiter, async (req, res) => {
+    const row = await db.get('SELECT password_hash FROM users WHERE id = ?', req.user.id);
     if (!verifyPassword(String(req.body?.current || ''), row.password_hash)) throw bad('Mevcut şifre hatalı.');
     const next = String(req.body?.next || '');
     if (next.length < 6) throw bad('Yeni şifre en az 6 karakter olmalı.');
     if (next.length > 200) throw bad('Şifre çok uzun.');
-    db.prepare('UPDATE users SET password_hash = ? WHERE id = ?').run(hashPassword(next), req.user.id);
     // diğer cihazlardaki oturumları kapat, bu cihazda yenisini aç
-    db.prepare('DELETE FROM sessions WHERE user_id = ?').run(req.user.id);
-    createSession(db, req, res, req.user.id);
+    await db.batch([
+      ['UPDATE users SET password_hash = ? WHERE id = ?', hashPassword(next), req.user.id],
+      ['DELETE FROM sessions WHERE user_id = ?', req.user.id],
+    ]);
+    await createSession(db, req, res, req.user.id);
     res.json({ ok: true });
   });
 
-  app.delete('/api/auth/account', requireAuth, authLimiter, (req, res) => {
-    const row = db.prepare('SELECT password_hash FROM users WHERE id = ?').get(req.user.id);
+  app.delete('/api/auth/account', requireAuth, authLimiter, async (req, res) => {
+    const row = await db.get('SELECT password_hash FROM users WHERE id = ?', req.user.id);
     if (!verifyPassword(String(req.body?.password || ''), row.password_hash)) throw bad('Şifre hatalı.');
-    db.prepare('DELETE FROM users WHERE id = ?').run(req.user.id);
-    destroySession(db, req, res);
+    const id = req.user.id;
+    // uzak veritabanında yabancı anahtar zinciri garanti olmadığından açıkça silinir
+    await db.batch([
+      ['DELETE FROM entries WHERE user_id = ?', id],
+      ['DELETE FROM meal_photos WHERE user_id = ?', id],
+      ['DELETE FROM custom_foods WHERE user_id = ?', id],
+      ['DELETE FROM body_metrics WHERE user_id = ?', id],
+      ['DELETE FROM profiles WHERE user_id = ?', id],
+      ['DELETE FROM sessions WHERE user_id = ?', id],
+      ['DELETE FROM users WHERE id = ?', id],
+    ]);
+    await destroySession(db, req, res);
     res.json({ ok: true });
   });
 
@@ -215,21 +262,22 @@ export function createApp({ db, ai }) {
   app.use('/api', (req, res, next) => (req.path.startsWith('/auth/') ? next() : requireAuth(req, res, next)));
 
   // ── Profil & hedefler ───────────────────────────────────────────────
-  function targetsFor(userId, upTo) {
-    return computeTargets(getProfile(db, userId), latestBody(db, userId, upTo));
+  async function targetsFor(userId, upTo) {
+    const [profile, latest] = await Promise.all([getProfile(db, userId), latestBody(db, userId, upTo)]);
+    return computeTargets(profile, latest);
   }
 
-  app.get('/api/profile', (req, res) => {
-    const profile = getProfile(db, req.user.id);
+  app.get('/api/profile', async (req, res) => {
+    const [profile, targets] = await Promise.all([getProfile(db, req.user.id), targetsFor(req.user.id)]);
     res.json({
       user: req.user,
       profile,
-      targets: targetsFor(req.user.id),
+      targets,
       activity_levels: Object.entries(ACTIVITY_LEVELS).map(([key, v]) => ({ key, ...v })),
     });
   });
 
-  app.put('/api/profile', (req, res) => {
+  app.put('/api/profile', async (req, res) => {
     const b = req.body || {};
     const gender = b.gender === 'male' || b.gender === 'female' ? b.gender : null;
     const birth = b.birth_date ? String(b.birth_date) : null;
@@ -255,66 +303,64 @@ export function createApp({ db, ai }) {
     };
     if (b.name !== undefined) {
       const name = str(b.name, 'Ad', { min: 2, max: 60 });
-      db.prepare('UPDATE users SET name = ? WHERE id = ?').run(name, req.user.id);
+      await db.run('UPDATE users SET name = ? WHERE id = ?', name, req.user.id);
       req.user.name = name;
     }
-    db.prepare(`
+    await db.run(`
       INSERT INTO profiles (user_id, gender, birth_date, height_cm, activity_level, goal, target_weight_kg, weekly_rate_kg, calorie_goal, protein_pct, carbs_pct, fat_pct, updated_at)
       VALUES (@user_id, @gender, @birth_date, @height_cm, @activity_level, @goal, @target_weight_kg, @weekly_rate_kg, @calorie_goal, @protein_pct, @carbs_pct, @fat_pct, datetime('now'))
       ON CONFLICT(user_id) DO UPDATE SET gender=@gender, birth_date=@birth_date, height_cm=@height_cm, activity_level=@activity_level,
         goal=@goal, target_weight_kg=@target_weight_kg, weekly_rate_kg=@weekly_rate_kg, calorie_goal=@calorie_goal,
         protein_pct=@protein_pct, carbs_pct=@carbs_pct, fat_pct=@fat_pct, updated_at=datetime('now')
-    `).run({ user_id: req.user.id, ...values });
-    res.json({ user: req.user, profile: getProfile(db, req.user.id), targets: targetsFor(req.user.id) });
+    `, { user_id: req.user.id, ...values });
+    const [profile, targets] = await Promise.all([getProfile(db, req.user.id), targetsFor(req.user.id)]);
+    res.json({ user: req.user, profile, targets });
   });
 
   // ── Besinler ────────────────────────────────────────────────────────
-  const customFoodsOf = db.prepare('SELECT * FROM custom_foods WHERE user_id = ? ORDER BY name');
-  function foodsFor(userId) {
-    return [...customFoodsOf.all(userId).map(customToFood), ...FOODS];
+  async function foodsFor(userId) {
+    const custom = await db.all('SELECT * FROM custom_foods WHERE user_id = ? ORDER BY name', userId);
+    return [...custom.map(customToFood), ...FOODS];
   }
-  function findFood(userId, key) {
-    if (!key) return null;
+  async function findFood(userId, key) {
+    if (!key || typeof key !== 'string') return null;
     if (/^c\d+$/.test(key)) {
-      const row = db.prepare('SELECT * FROM custom_foods WHERE id = ? AND user_id = ?').get(Number(key.slice(1)), userId);
+      const row = await db.get('SELECT * FROM custom_foods WHERE id = ? AND user_id = ?', Number(key.slice(1)), userId);
       return row ? customToFood(row) : null;
     }
     return FOOD_BY_KEY.get(key) || null;
   }
 
-  app.get('/api/foods/search', (req, res) => {
+  app.get('/api/foods/search', async (req, res) => {
     const q = String(req.query.q || '').slice(0, 100);
-    const results = searchFoods(q, foodsFor(req.user.id), { limit: 10 });
+    const results = searchFoods(q, await foodsFor(req.user.id), { limit: 10 });
     res.json({
       query: q,
       results: results.map((r) => ({ ...foodSummary(r.food), score: r.score, matched: r.matched })),
     });
   });
 
-  app.get('/api/foods/item/:key', (req, res) => {
-    const food = findFood(req.user.id, String(req.params.key));
+  app.get('/api/foods/item/:key', async (req, res) => {
+    const food = await findFood(req.user.id, String(req.params.key));
     if (!food) throw new HttpError(404, 'Besin bulunamadı.');
     res.json({ food: foodSummary(food) });
   });
 
-  app.get('/api/foods/recent', (req, res) => {
-    const rows = db.prepare(`
-      SELECT food_key, name, COUNT(*) n, MAX(date) last_date,
-             SUM(kcal) / SUM(grams) * 100 kcal100, AVG(grams) avg_grams
+  app.get('/api/foods/recent', async (req, res) => {
+    const rows = await db.all(`
+      SELECT MAX(food_key) food_key, name, COUNT(*) n, MAX(date) last_date, AVG(grams) avg_grams
       FROM entries WHERE user_id = ? AND date >= ? AND grams > 0
-      GROUP BY name ORDER BY n DESC, last_date DESC LIMIT 12`).all(req.user.id, addDays(todayLocal(), -60));
-    const foods = rows.map((r) => {
-      const food = findFood(req.user.id, r.food_key);
-      return food
-        ? { ...foodSummary(food), times: r.n, typical_grams: round(r.avg_grams) }
-        : null;
-    }).filter(Boolean);
+      GROUP BY name ORDER BY n DESC, last_date DESC LIMIT 12`, req.user.id, addDays(todayLocal(), -60));
+    const foods = (await Promise.all(rows.map(async (r) => {
+      const food = await findFood(req.user.id, r.food_key);
+      return food ? { ...foodSummary(food), times: r.n, typical_grams: round(r.avg_grams) } : null;
+    }))).filter(Boolean);
     res.json({ foods });
   });
 
   app.post('/api/foods/parse', async (req, res) => {
     const text = str(req.body?.text, 'Metin', { min: 1, max: 1500 });
-    const foods = foodsFor(req.user.id);
+    const foods = await foodsFor(req.user.id);
     const parsed = parseMealText(text, foods);
     let items = parsed.items.map((it) => ({
       input: it.input,
@@ -365,11 +411,12 @@ export function createApp({ db, ai }) {
     res.json({ meal: parsed.meal, items, ai_used: aiUsed, ai_error: aiError, ai_available: ai.enabled });
   });
 
-  app.get('/api/foods/custom', (req, res) => {
-    res.json({ foods: customFoodsOf.all(req.user.id).map(customToFood) });
+  app.get('/api/foods/custom', async (req, res) => {
+    const rows = await db.all('SELECT * FROM custom_foods WHERE user_id = ? ORDER BY name', req.user.id);
+    res.json({ foods: rows.map(customToFood) });
   });
 
-  app.post('/api/foods/custom', (req, res) => {
+  app.post('/api/foods/custom', async (req, res) => {
     const b = req.body || {};
     const name = str(b.name, 'Besin adı', { min: 2, max: 80 });
     const row = {
@@ -383,19 +430,21 @@ export function createApp({ db, ai }) {
       portion_g: optNum(b.portion_g, 'Porsiyon gramı', 1, 3000),
       portion_label: b.portion_label ? str(b.portion_label, 'Porsiyon adı', { max: 30 }) : null,
     };
+    const duplicate = new HttpError(409, 'Bu adla bir özel besinin zaten var.');
+    if (await db.get('SELECT 1 FROM custom_foods WHERE user_id = ? AND name = ?', req.user.id, name)) throw duplicate;
     try {
-      const { lastInsertRowid } = db.prepare(`
+      const { lastInsertRowid } = await db.run(`
         INSERT INTO custom_foods (user_id, name, kcal, protein_g, carbs_g, fat_g, fiber_g, portion_g, portion_label)
-        VALUES (@user_id, @name, @kcal, @protein_g, @carbs_g, @fat_g, @fiber_g, @portion_g, @portion_label)`).run(row);
-      res.status(201).json({ food: customToFood({ id: Number(lastInsertRowid), ...row }) });
+        VALUES (@user_id, @name, @kcal, @protein_g, @carbs_g, @fat_g, @fiber_g, @portion_g, @portion_label)`, row);
+      res.status(201).json({ food: customToFood({ id: lastInsertRowid, ...row }) });
     } catch (err) {
-      if (String(err.code).startsWith('SQLITE_CONSTRAINT')) throw new HttpError(409, 'Bu adla bir özel besinin zaten var.');
+      if (/UNIQUE/i.test(String(err.message))) throw duplicate;
       throw err;
     }
   });
 
-  app.delete('/api/foods/custom/:id', (req, res) => {
-    const info = db.prepare('DELETE FROM custom_foods WHERE id = ? AND user_id = ?').run(Number(req.params.id), req.user.id);
+  app.delete('/api/foods/custom/:id', async (req, res) => {
+    const info = await db.run('DELETE FROM custom_foods WHERE id = ? AND user_id = ?', Number(req.params.id), req.user.id);
     if (!info.changes) throw new HttpError(404, 'Besin bulunamadı.');
     res.json({ ok: true });
   });
@@ -408,10 +457,10 @@ export function createApp({ db, ai }) {
     const match = IMAGE_DATA_URL_RE.exec(String(req.body?.image || ''));
     if (!match) throw bad('Geçerli bir fotoğraf gönderin (JPEG, PNG veya WebP).');
     const [, mediaType, data] = match;
-    if (data.length > 7_000_000) throw bad('Fotoğraf çok büyük. Lütfen daha küçük bir fotoğraf deneyin.');
+    if (data.length > 4_000_000) throw bad('Fotoğraf çok büyük. Lütfen daha küçük bir fotoğraf deneyin.');
     const note = typeof req.body?.note === 'string' ? req.body.note.slice(0, 300) : '';
     try {
-      const result = await ai.analyzePhoto({ data, mediaType, note, matchFoods: foodsFor(req.user.id) });
+      const result = await ai.analyzePhoto({ data, mediaType, note, matchFoods: await foodsFor(req.user.id) });
       res.json(result);
     } catch (err) {
       if (err instanceof AIError) throw new HttpError(err.status, err.message);
@@ -420,8 +469,11 @@ export function createApp({ db, ai }) {
   });
 
   // ── Günlük kayıtlar ─────────────────────────────────────────────────
-  function dayPayload(userId, date) {
-    const rows = db.prepare('SELECT * FROM entries WHERE user_id = ? AND date = ? ORDER BY id').all(userId, date);
+  async function dayPayload(userId, date) {
+    const [rows, targets] = await Promise.all([
+      db.all('SELECT * FROM entries WHERE user_id = ? AND date = ? ORDER BY id', userId, date),
+      targetsFor(userId, date),
+    ]);
     const entries = rows.map(entryOut);
     const totals = entries.reduce((t, e) => ({
       kcal: t.kcal + e.kcal,
@@ -437,32 +489,33 @@ export function createApp({ db, ai }) {
     }));
     const photoIds = [...new Set(entries.map((e) => e.photo_id).filter(Boolean))];
     const photos = photoIds.length
-      ? db.prepare(`SELECT id, data_url FROM meal_photos WHERE user_id = ? AND id IN (${photoIds.map(() => '?').join(',')})`).all(userId, ...photoIds)
+      ? await db.all(`SELECT id, data_url FROM meal_photos WHERE user_id = ? AND id IN (${photoIds.map(() => '?').join(',')})`, userId, ...photoIds)
       : [];
-    return { date, entries, totals, by_meal: byMeal, photos, targets: targetsFor(userId, date) };
+    return { date, entries, totals, by_meal: byMeal, photos, targets };
   }
 
-  app.get('/api/entries', (req, res) => {
+  app.get('/api/entries', async (req, res) => {
     const date = isDate(req.query.date) ? req.query.date : todayLocal();
-    res.json(dayPayload(req.user.id, date));
+    res.json(await dayPayload(req.user.id, date));
   });
 
-  app.post('/api/entries', (req, res) => {
+  app.post('/api/entries', async (req, res) => {
     const b = req.body || {};
     if (!isDate(b.date)) throw bad('Tarih geçersiz.');
     if (!MEALS.includes(b.meal)) throw bad('Öğün seçin.');
     if (!Array.isArray(b.items) || !b.items.length) throw bad('Eklenecek yiyecek yok.');
     if (b.items.length > 40) throw bad('Tek seferde en fazla 40 kalem eklenebilir.');
 
-    const prepared = b.items.map((it, i) => {
+    const prepared = await Promise.all(b.items.map(async (it, i) => {
       const grams = reqNum(it?.grams, `${i + 1}. kalemin gramı`, 0.1, 5000);
-      const food = findFood(req.user.id, it?.food_key);
+      const food = await findFood(req.user.id, it?.food_key);
       let name;
       let per100;
       if (food) {
         name = food.name;
         per100 = food.per100; // veritabanındaki değerler esas alınır
       } else {
+        if (it?.food_key) throw bad(`${i + 1}. kalem bulunamadı. Listeden tekrar seçin.`);
         name = str(it?.name, `${i + 1}. kalemin adı`, { min: 1, max: 80 });
         if (!it?.per100) throw bad(`"${name}" için besin değeri yok. Listeden bir besin seçin veya özel besin oluşturun.`);
         per100 = sanitizePer100(it.per100);
@@ -470,29 +523,28 @@ export function createApp({ db, ai }) {
       const source = ['manual', 'photo', 'ai_text'].includes(it?.source) ? it.source : 'manual';
       const label = typeof it?.portion_label === 'string' ? it.portion_label.slice(0, 40) : null;
       return { food_key: food ? food.key : null, name, grams, label, source, ...scaleNutrients(per100, grams) };
-    });
+    }));
 
-    let photoId = null;
-    if (b.photo) {
-      const m = IMAGE_DATA_URL_RE.exec(String(b.photo));
-      if (!m || b.photo.length > 400_000) throw bad('Fotoğraf önizlemesi geçersiz veya çok büyük.');
+    const hasPhoto = Boolean(b.photo);
+    if (hasPhoto && (String(b.photo).length > 400_000 || !IMAGE_DATA_URL_RE.test(String(b.photo)))) {
+      throw bad('Fotoğraf önizlemesi geçersiz veya çok büyük.');
     }
-    const insert = db.prepare(`
-      INSERT INTO entries (user_id, date, meal, food_key, name, grams, portion_label, kcal, protein_g, carbs_g, fat_g, fiber_g, source, photo_id)
-      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`);
-    db.transaction(() => {
-      if (b.photo) {
-        photoId = Number(db.prepare('INSERT INTO meal_photos (user_id, data_url) VALUES (?, ?)').run(req.user.id, b.photo).lastInsertRowid);
-      }
-      for (const p of prepared) {
-        insert.run(req.user.id, b.date, b.meal, p.food_key, p.name, p.grams, p.label, p.kcal, p.protein_g, p.carbs_g, p.fat_g, p.fiber_g, p.source, photoId);
-      }
-    })();
-    res.status(201).json(dayPayload(req.user.id, b.date));
+    // tek işlemde: önce fotoğraf, sonra ona bağlı kalemler
+    const statements = [];
+    if (hasPhoto) statements.push(['INSERT INTO meal_photos (user_id, data_url) VALUES (?, ?)', req.user.id, b.photo]);
+    for (const p of prepared) {
+      statements.push([`
+        INSERT INTO entries (user_id, date, meal, food_key, name, grams, portion_label, kcal, protein_g, carbs_g, fat_g, fiber_g, source, photo_id)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ${hasPhoto ? '(SELECT MAX(id) FROM meal_photos WHERE user_id = ?)' : 'NULL'})`,
+      req.user.id, b.date, b.meal, p.food_key, p.name, p.grams, p.label, p.kcal, p.protein_g, p.carbs_g, p.fat_g, p.fiber_g, p.source,
+      ...(hasPhoto ? [req.user.id] : [])]);
+    }
+    await db.batch(statements);
+    res.status(201).json(await dayPayload(req.user.id, b.date));
   });
 
-  app.patch('/api/entries/:id', (req, res) => {
-    const row = db.prepare('SELECT * FROM entries WHERE id = ? AND user_id = ?').get(Number(req.params.id), req.user.id);
+  app.patch('/api/entries/:id', async (req, res) => {
+    const row = await db.get('SELECT * FROM entries WHERE id = ? AND user_id = ?', Number(req.params.id), req.user.id);
     if (!row) throw new HttpError(404, 'Kayıt bulunamadı.');
     const b = req.body || {};
     const grams = b.grams !== undefined ? reqNum(b.grams, 'Gram', 0.1, 5000) : row.grams;
@@ -502,24 +554,24 @@ export function createApp({ db, ai }) {
     if (!date) throw bad('Tarih geçersiz.');
     const factor = grams / row.grams;
     const label = grams !== row.grams ? `${round(grams)} g` : row.portion_label;
-    db.prepare(`UPDATE entries SET grams = ?, meal = ?, date = ?, portion_label = ?, kcal = ?, protein_g = ?, carbs_g = ?, fat_g = ?, fiber_g = ?
-                WHERE id = ? AND user_id = ?`)
-      .run(grams, meal, date, label, round(row.kcal * factor, 1), round(row.protein_g * factor, 1), round(row.carbs_g * factor, 1),
-        round(row.fat_g * factor, 1), round(row.fiber_g * factor, 1), row.id, req.user.id);
-    res.json(dayPayload(req.user.id, date));
+    await db.run(`UPDATE entries SET grams = ?, meal = ?, date = ?, portion_label = ?, kcal = ?, protein_g = ?, carbs_g = ?, fat_g = ?, fiber_g = ?
+                  WHERE id = ? AND user_id = ?`,
+    grams, meal, date, label, round(row.kcal * factor, 1), round(row.protein_g * factor, 1), round(row.carbs_g * factor, 1),
+    round(row.fat_g * factor, 1), round(row.fiber_g * factor, 1), row.id, req.user.id);
+    res.json(await dayPayload(req.user.id, date));
   });
 
-  app.delete('/api/entries/:id', (req, res) => {
-    const row = db.prepare('SELECT date, photo_id FROM entries WHERE id = ? AND user_id = ?').get(Number(req.params.id), req.user.id);
+  app.delete('/api/entries/:id', async (req, res) => {
+    const row = await db.get('SELECT id, date, photo_id FROM entries WHERE id = ? AND user_id = ?', Number(req.params.id), req.user.id);
     if (!row) throw new HttpError(404, 'Kayıt bulunamadı.');
-    db.transaction(() => {
-      db.prepare('DELETE FROM entries WHERE id = ? AND user_id = ?').run(Number(req.params.id), req.user.id);
-      if (row.photo_id) {
-        const still = db.prepare('SELECT 1 FROM entries WHERE photo_id = ? LIMIT 1').get(row.photo_id);
-        if (!still) db.prepare('DELETE FROM meal_photos WHERE id = ? AND user_id = ?').run(row.photo_id, req.user.id);
-      }
-    })();
-    res.json(dayPayload(req.user.id, row.date));
+    const statements = [['DELETE FROM entries WHERE id = ? AND user_id = ?', row.id, req.user.id]];
+    if (row.photo_id) {
+      // fotoğrafa bağlı başka kalem kalmadıysa fotoğrafı da sil
+      statements.push(['DELETE FROM meal_photos WHERE id = ? AND user_id = ? AND NOT EXISTS (SELECT 1 FROM entries WHERE photo_id = ?)',
+        row.photo_id, req.user.id, row.photo_id]);
+    }
+    await db.batch(statements);
+    res.json(await dayPayload(req.user.id, row.date));
   });
 
   // ── Vücut ölçümleri ─────────────────────────────────────────────────
@@ -539,14 +591,17 @@ export function createApp({ db, ai }) {
     };
   }
 
-  app.get('/api/body', (req, res) => {
-    const profile = getProfile(db, req.user.id);
+  app.get('/api/body', async (req, res) => {
     const limit = Math.min(Math.max(Number(req.query.limit) || 365, 1), 2000);
-    const rows = db.prepare('SELECT * FROM body_metrics WHERE user_id = ? ORDER BY date DESC LIMIT ?').all(req.user.id, limit);
-    res.json({ items: rows.map((r) => bodyOut(r, profile)), targets: targetsFor(req.user.id), profile });
+    const [profile, rows, targets] = await Promise.all([
+      getProfile(db, req.user.id),
+      db.all('SELECT * FROM body_metrics WHERE user_id = ? ORDER BY date DESC LIMIT ?', req.user.id, limit),
+      targetsFor(req.user.id),
+    ]);
+    res.json({ items: rows.map((r) => bodyOut(r, profile)), targets, profile });
   });
 
-  app.post('/api/body', (req, res) => {
+  app.post('/api/body', async (req, res) => {
     const b = req.body || {};
     if (!isDate(b.date)) throw bad('Tarih geçersiz.');
     if (b.date > addDays(todayLocal(), 1)) throw bad('İleri tarihli ölçüm girilemez.');
@@ -564,39 +619,39 @@ export function createApp({ db, ai }) {
       note: typeof b.note === 'string' && b.note.trim() ? b.note.trim().slice(0, 300) : null,
     };
     if (Object.entries(values).every(([k, v]) => k === 'note' || v === null)) throw bad('En az bir ölçüm girin (ör. kilo veya yağ oranı).');
-    db.prepare(`
+    await db.run(`
       INSERT INTO body_metrics (user_id, date, weight_kg, body_fat_pct, muscle_mass_kg, water_pct, waist_cm, hip_cm, neck_cm, chest_cm, arm_cm, thigh_cm, note)
       VALUES (@user_id, @date, @weight_kg, @body_fat_pct, @muscle_mass_kg, @water_pct, @waist_cm, @hip_cm, @neck_cm, @chest_cm, @arm_cm, @thigh_cm, @note)
       ON CONFLICT(user_id, date) DO UPDATE SET
         weight_kg = excluded.weight_kg, body_fat_pct = excluded.body_fat_pct, muscle_mass_kg = excluded.muscle_mass_kg,
         water_pct = excluded.water_pct, waist_cm = excluded.waist_cm, hip_cm = excluded.hip_cm, neck_cm = excluded.neck_cm,
         chest_cm = excluded.chest_cm, arm_cm = excluded.arm_cm, thigh_cm = excluded.thigh_cm, note = excluded.note
-    `).run({ user_id: req.user.id, date: b.date, ...values });
-    const row = db.prepare('SELECT * FROM body_metrics WHERE user_id = ? AND date = ?').get(req.user.id, b.date);
-    res.status(201).json({ item: bodyOut(row, getProfile(db, req.user.id)), targets: targetsFor(req.user.id) });
+    `, { user_id: req.user.id, date: b.date, ...values });
+    const [row, profile, targets] = await Promise.all([
+      db.get('SELECT * FROM body_metrics WHERE user_id = ? AND date = ?', req.user.id, b.date),
+      getProfile(db, req.user.id),
+      targetsFor(req.user.id),
+    ]);
+    res.status(201).json({ item: bodyOut(row, profile), targets });
   });
 
-  app.delete('/api/body/:id', (req, res) => {
-    const info = db.prepare('DELETE FROM body_metrics WHERE id = ? AND user_id = ?').run(Number(req.params.id), req.user.id);
+  app.delete('/api/body/:id', async (req, res) => {
+    const info = await db.run('DELETE FROM body_metrics WHERE id = ? AND user_id = ?', Number(req.params.id), req.user.id);
     if (!info.changes) throw new HttpError(404, 'Ölçüm bulunamadı.');
     res.json({ ok: true });
   });
 
   // ── Analiz ──────────────────────────────────────────────────────────
-  app.get('/api/analytics', (req, res) => {
+  app.get('/api/analytics', async (req, res) => {
     const days = [7, 14, 30, 90, 180, 365].includes(Number(req.query.days)) ? Number(req.query.days) : 30;
     const end = isDate(req.query.end) ? req.query.end : todayLocal();
-    res.json(buildAnalytics(db, req.user.id, { days, end }));
+    res.json(await buildAnalytics(db, req.user.id, { days, end }));
   });
 
   app.use('/api', (_req, _res, next) => next(new HttpError(404, 'Bulunamadı.')));
 
-  // ── Statik dosyalar ─────────────────────────────────────────────────
-  app.get('/vendor/chart.umd.js', (_req, res) => {
-    res.sendFile(path.join(ROOT, 'node_modules/chart.js/dist/chart.umd.min.js'), { maxAge: '7d' });
-  });
+  // ── Statik dosyalar (Vercel'de public/ klasörünü CDN sunar; yerelde Express) ──
   app.use(express.static(path.join(ROOT, 'public'), { index: 'index.html', maxAge: 0 }));
-  app.get(/^\/(?!api\/).*/, (_req, res) => res.sendFile(path.join(ROOT, 'public/index.html')));
 
   // ── Hata yakalayıcı ─────────────────────────────────────────────────
   // eslint-disable-next-line no-unused-vars

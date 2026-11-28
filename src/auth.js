@@ -41,32 +41,32 @@ function cookieOptions(req) {
   return { httpOnly: true, sameSite: 'lax', secure, path: '/', maxAge: SESSION_TTL_MS };
 }
 
-export function createSession(db, req, res, userId) {
+export async function createSession(db, req, res, userId) {
   const token = crypto.randomBytes(32).toString('base64url');
-  db.prepare('INSERT INTO sessions (token_hash, user_id, expires_at) VALUES (?, ?, ?)')
-    .run(sha256(token), userId, Date.now() + SESSION_TTL_MS);
-  // süresi dolmuş oturumları ara ara temizle
-  db.prepare('DELETE FROM sessions WHERE expires_at < ?').run(Date.now());
+  await db.batch([
+    ['INSERT INTO sessions (token_hash, user_id, expires_at) VALUES (?, ?, ?)', sha256(token), userId, Date.now() + SESSION_TTL_MS],
+    // süresi dolmuş oturumları ara ara temizle
+    ['DELETE FROM sessions WHERE expires_at < ?', Date.now()],
+  ]);
   res.cookie(SESSION_COOKIE, token, cookieOptions(req));
 }
 
-export function destroySession(db, req, res) {
+export async function destroySession(db, req, res) {
   const token = parseCookies(req.headers.cookie)[SESSION_COOKIE];
-  if (token) db.prepare('DELETE FROM sessions WHERE token_hash = ?').run(sha256(token));
+  if (token) await db.run('DELETE FROM sessions WHERE token_hash = ?', sha256(token));
   const { maxAge, ...opts } = cookieOptions(req);
   res.clearCookie(SESSION_COOKIE, opts);
 }
 
-/** req.user'ı (varsa) doldurur. */
-export function sessionMiddleware(db) {
-  const findSession = db.prepare(`
-    SELECT u.id, u.email, u.name, s.expires_at
-    FROM sessions s JOIN users u ON u.id = s.user_id
-    WHERE s.token_hash = ?`);
-  return (req, _res, next) => {
+/** req.user'ı (varsa) doldurur. getDb: veritabanını döndüren fonksiyon */
+export function sessionMiddleware(getDb) {
+  return async (req, _res, next) => {
     const token = parseCookies(req.headers.cookie)[SESSION_COOKIE];
     if (token) {
-      const row = findSession.get(sha256(token));
+      const row = await getDb().get(`
+        SELECT u.id, u.email, u.name, s.expires_at
+        FROM sessions s JOIN users u ON u.id = s.user_id
+        WHERE s.token_hash = ?`, sha256(token));
       if (row && row.expires_at > Date.now()) {
         req.user = { id: row.id, email: row.email, name: row.name };
       }

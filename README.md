@@ -23,7 +23,29 @@ Kalori, makro, kilo ve vücut yağ oranı takip uygulaması. Her kullanıcı ken
   - kişiye özel öneriler (ör. protein düşük, hafta sonu fazla yiyorsun)
 - Mobil uyumlu arayüz, açık ve koyu tema.
 
-## Kurulum
+## İnternette yayınlama (Vercel + Turso)
+
+Vercel'de sunucunun diski kalıcı değildir, bu yüzden kullanıcı hesapları ve kayıtlar **Turso** bulut veritabanında tutulur. Turso, SQLite uyumludur ve ücretsiz planı vardır. Kurulum yaklaşık 5 dakika sürer.
+
+1. **Projeyi Vercel'e aktar:** [vercel.com](https://vercel.com) → GitHub ile giriş yap → **Add New… → Project** → `fitness-kalori-takip` deposunu seçip **Import**'a bas.
+   - Framework Preset "Express" olarak gelir; build ayarlarına dokunma.
+   - **Deploy**'a bas.
+   - İlk açılışta "Veritabanı ayarlanmamış" uyarısı görmen normaldir.
+2. **Veritabanını bağla:** Vercel'de proje sayfası → **Storage** sekmesi → **Create Database** → **Turso** (Serverless SQLite) → ücretsiz plan → oluştur → projeye **Connect**.
+   - Bu adım `TURSO_DATABASE_URL` ve `TURSO_AUTH_TOKEN` değişkenlerini otomatik ekler.
+   - "Custom prefix" sorulursa boş bırak.
+   - Tablolar ilk istekte kendiliğinden oluşur.
+3. **Fotoğraf analizi (isteğe bağlı):** **Settings → Environment Variables** → `ANTHROPIC_API_KEY` değişkenini ekle.
+4. **Yeniden yayınla:** **Deployments** → en son deploy → **⋯** → **Redeploy**. Yeni değişkenler ancak yeniden yayında etkin olur.
+5. `https://<proje-adın>.vercel.app` adresini aç ve kayıt ol. Telefondan da aynı adresle girilir. Site HTTPS olduğu için tarayıcı içi kamera da çalışır.
+
+> Storage listesinde Turso yoksa [turso.tech](https://turso.tech) üzerinden ücretsiz bir veritabanı aç. Ardından Vercel'de **Settings → Environment Variables** kısmına iki değişkeni elle ekle:
+> - `TURSO_DATABASE_URL`: `libsql://...` ile başlayan adres
+> - `TURSO_AUTH_TOKEN`: veritabanı token'ı
+
+GitHub'a her push'tan sonra Vercel siteyi otomatik günceller.
+
+## Kendi bilgisayarında çalıştırma
 
 Gereksinim: **Node.js 20.12 veya üstü** ([nodejs.org](https://nodejs.org)).
 
@@ -35,29 +57,30 @@ npm install
 npm start
 ```
 
-Ardından tarayıcıda **http://localhost:3000** adresini aç. Veritabanı (`data/kalori.db`, SQLite) ilk çalıştırmada kendiliğinden oluşur.
+Ardından tarayıcıda **http://localhost:3000** adresini aç. Yerelde veritabanı `data/kalori.db` dosyasıdır ve ilk çalıştırmada kendiliğinden oluşur. `.env` içine `TURSO_DATABASE_URL` ve `TURSO_AUTH_TOKEN` yazarsan yerelde de canlı veritabanını kullanırsın.
 
 ### Fotoğraftan yemek tanımayı açmak
 
 Fotoğraf analizi için bir Anthropic API anahtarı gerekir ([console.anthropic.com](https://console.anthropic.com)):
 
-1. `.env.example` dosyasını `.env` adıyla kopyala.
-2. `ANTHROPIC_API_KEY=` satırına anahtarını yaz.
-3. Sunucuyu yeniden başlat.
+1. Yerelde: `.env.example` dosyasını `.env` adıyla kopyala ve `ANTHROPIC_API_KEY=` satırına anahtarını yaz. Sonra sunucuyu yeniden başlat.
+2. Vercel'de: anahtarı **Settings → Environment Variables** kısmına ekleyip yeniden yayınla.
 
 Anahtar yoksa uygulamanın geri kalanı (yazarak ekleme, yazım hatası düzeltme, analizler) normal çalışır. Sadece fotoğraf analizi kapalı olur.
 
 ### Telefondan kullanmak
 
-Bilgisayar ve telefon aynı Wi-Fi ağındaysa telefonda `http://<bilgisayarın-IP-adresi>:3000` adresini aç. Telefonda **Fotoğraf çek** düğmesi telefonun kendi kamera uygulamasını açar ve HTTP üzerinden de çalışır. Masaüstünde tarayıcı içi canlı kamera ise yalnızca `localhost` veya HTTPS altında çalışır (tarayıcı kuralı).
+Vercel'de yayınladıysan telefondan `https://<proje-adın>.vercel.app` adresine girmen yeterli. Yerelde çalıştırıyorsan, bilgisayar ve telefon aynı Wi-Fi'dayken `http://<bilgisayarın-IP-adresi>:3000` adresini aç. Telefonda **Fotoğraf çek** düğmesi telefonun kendi kamera uygulamasını açtığı için HTTP'de de çalışır.
 
 ## Ayarlar (ortam değişkenleri)
 
 | Değişken | Varsayılan | Açıklama |
 |---|---|---|
+| `TURSO_DATABASE_URL` | — | Turso veritabanı adresi (`libsql://…`). Vercel'de zorunlu |
+| `TURSO_AUTH_TOKEN` | — | Turso erişim token'ı |
 | `ANTHROPIC_API_KEY` | — | Fotoğraf analizi ve yapay zeka yedeği için |
-| `PORT` | `3000` | Sunucu portu |
-| `DB_FILE` | `data/kalori.db` | SQLite veritabanı yolu |
+| `PORT` | `3000` | Sunucu portu (yalnızca yerel) |
+| `DB_FILE` | `data/kalori.db` | Turso tanımlı değilken kullanılan yerel SQLite dosyası |
 | `AI_MODEL` | `claude-opus-5-5` | Kullanılacak Claude modeli |
 | `TRUST_PROXY` | `loopback` | Ters vekil (reverse proxy) arkasında çalışırken Express `trust proxy` ayarı |
 
@@ -77,18 +100,19 @@ Testler şunları kapsar:
 ## Proje yapısı
 
 ```
-server.js              → giriş noktası
+server.js              → giriş noktası (yerelde sunucuyu başlatır, Vercel'e Express uygulamasını verir)
+vercel.json            → Vercel güvenlik başlıkları
 src/
-  app.js               → Express API (kimlik doğrulama, kayıtlar, ölçümler, analiz, fotoğraf)
+  create-app.js        → Express API (kimlik doğrulama, kayıtlar, ölçümler, analiz, fotoğraf)
   auth.js              → scrypt şifre özeti, oturum çerezi, deneme sınırı
-  db.js                → SQLite şeması
+  db.js                → veritabanı katmanı (yerelde SQLite dosyası, Vercel'de Turso) ve şema
   foods-data.js        → Türk mutfağı ağırlıklı besin veritabanı (100 g değerleri + porsiyonlar)
   fuzzy.js             → yazım hatasına dayanıklı arama (Türkçe Q klavye komşulukları, ek soyma)
   parser.js            → "2 dilim ekmek" gibi serbest metni ayrıştırma
   nutrition.js         → BMR/TDEE/VKİ/US Navy/hedef hesapları
   analytics.js         → trendler, enerji dengesi, öneriler
   ai.js                → Claude ile fotoğraf ve metin analizi (yapılandırılmış JSON çıktısı)
-public/                → arayüz (bağımlılıksız JavaScript modülleri + Chart.js)
+public/                → arayüz (bağımlılıksız JavaScript modülleri; public/vendor içinde Chart.js)
 test/                  → node:test testleri
 ```
 

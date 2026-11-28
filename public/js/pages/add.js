@@ -31,7 +31,7 @@ function resizeTo(source, maxSide, quality) {
 
 async function prepareImage(source) {
   return {
-    full: resizeTo(source, 1280, 0.85), // yapay zeka analizi için
+    full: resizeTo(source, 1152, 0.82), // yapay zeka analizi için (Vercel istek sınırı 4,5 MB)
     thumb: resizeTo(source, 360, 0.72), // günlükte saklanan önizleme
   };
 }

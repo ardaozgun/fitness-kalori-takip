@@ -1,27 +1,37 @@
+/**
+ * Uygulamanın giriş noktası.
+ *  - Yerelde: `npm start` → http://localhost:3000
+ *  - Vercel'de: bu dosyadaki varsayılan dışa aktarılan Express uygulaması tek bir fonksiyon olarak çalışır.
+ */
+import express from 'express';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { openDatabase } from './src/db.js';
-import { createApp } from './src/app.js';
+import { openDatabase, databaseConfig } from './src/db.js';
+import { createApp } from './src/create-app.js';
 import { createAI, DEFAULT_MODEL } from './src/ai.js';
 import { FOODS } from './src/foods-data.js';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 
-// .env dosyası varsa ortam değişkenlerini oradan oku (Node 20.12+)
+// .env dosyası varsa ortam değişkenlerini oradan oku (yerel geliştirme)
 const envFile = path.join(here, '.env');
-if (fs.existsSync(envFile) && typeof process.loadEnvFile === 'function') process.loadEnvFile(envFile);
-const dbFile = process.env.DB_FILE || path.join(here, 'data', 'kalori.db');
-const port = Number(process.env.PORT) || 3000;
+if (!process.env.VERCEL && fs.existsSync(envFile) && typeof process.loadEnvFile === 'function') process.loadEnvFile(envFile);
 
-const db = openDatabase(dbFile);
+const dbConfig = databaseConfig(process.env, here);
+const db = () => openDatabase(dbConfig); // ilk istekte açılır; geçici hatada yeniden denenir
 const ai = createAI({ model: process.env.AI_MODEL || DEFAULT_MODEL, foods: FOODS });
-const app = createApp({ db, ai });
+const app = createApp({ app: express(), db, ai });
 
-app.listen(port, () => {
-  console.log(`Kalori Takip çalışıyor → http://localhost:${port}`);
-  console.log(`Veritabanı: ${dbFile}`);
-  console.log(ai.enabled
-    ? `Fotoğraf analizi AÇIK (model: ${ai.model})`
-    : 'Fotoğraf analizi KAPALI — açmak için ANTHROPIC_API_KEY ortam değişkenini ayarlayın.');
-});
+export default app;
+
+if (!process.env.VERCEL) {
+  const port = Number(process.env.PORT) || 3000;
+  app.listen(port, () => {
+    console.log(`Kalori Takip çalışıyor → http://localhost:${port}`);
+    console.log(`Veritabanı: ${dbConfig.error ? `HATA — ${dbConfig.error}` : dbConfig.remote ? 'Turso (uzak)' : dbConfig.url}`);
+    console.log(ai.enabled
+      ? `Fotoğraf analizi AÇIK (model: ${ai.model})`
+      : 'Fotoğraf analizi KAPALI — açmak için ANTHROPIC_API_KEY ortam değişkenini ayarlayın.');
+  });
+}

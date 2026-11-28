@@ -1,7 +1,7 @@
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
-import { openDatabase } from '../src/db.js';
-import { createApp } from '../src/app.js';
+import { openDatabase, databaseConfig } from '../src/db.js';
+import { createApp } from '../src/create-app.js';
 import { createAI } from '../src/ai.js';
 import { FOODS } from '../src/foods-data.js';
 
@@ -259,4 +259,24 @@ test('hesap silme tüm veriyi kaldırır', async () => {
   assert.equal((await api('/auth/account', { method: 'DELETE', body: { password: '123456' } })).status, 200);
   assert.equal((await api('/entries')).status, 401);
   assert.equal((await api('/auth/login', { method: 'POST', body: { email: 'gul@test.com', password: '123456' } })).status, 401);
+});
+
+test('Vercel\'de veritabanı ayarlanmamışsa anlaşılır hata verir', async () => {
+  const cfg = databaseConfig({ VERCEL: '1' });
+  assert.ok(cfg.error);
+  const app = createApp({ db: openDatabase(cfg), ai: createAI({ client: fakeClient, foods: FOODS }) });
+  const s = await new Promise((resolve) => { const x = app.listen(0, '127.0.0.1', () => resolve(x)); });
+  try {
+    const res = await fetch(`http://127.0.0.1:${s.address().port}/api/auth/me`);
+    assert.equal(res.status, 503);
+    assert.match((await res.json()).error, /Turso/);
+  } finally {
+    s.close();
+  }
+});
+
+test('Turso adresi verilince uzak bağlantı seçilir', () => {
+  const cfg = databaseConfig({ TURSO_DATABASE_URL: 'libsql://ornek.turso.io', TURSO_AUTH_TOKEN: 'x', VERCEL: '1' });
+  assert.deepEqual(cfg, { url: 'libsql://ornek.turso.io', authToken: 'x', remote: true });
+  assert.equal(databaseConfig({}, '/proje').url, 'file:/proje/data/kalori.db');
 });

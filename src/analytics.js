@@ -19,32 +19,48 @@ const avg = (arr) => (arr.length ? arr.reduce((s, v) => s + v, 0) / arr.length :
 const sum = (arr, k) => arr.reduce((s, r) => s + (r[k] || 0), 0);
 
 /** Kullanıcının en son kilosu ve (son 90 günde ölçülmüşse) yağ oranı. */
-export function latestBody(db, userId, upTo = '9999-12-31') {
-  const weightRow = db.prepare(
+export async function latestBody(db, userId, upTo = '9999-12-31') {
+  const weightRow = await db.get(
     'SELECT * FROM body_metrics WHERE user_id = ? AND date <= ? AND weight_kg IS NOT NULL ORDER BY date DESC LIMIT 1',
-  ).get(userId, upTo);
+    userId, upTo,
+  );
   if (!weightRow) return null;
-  const fatRow = db.prepare(
+  const fatRow = await db.get(
     'SELECT date, body_fat_pct FROM body_metrics WHERE user_id = ? AND date <= ? AND body_fat_pct IS NOT NULL ORDER BY date DESC LIMIT 1',
-  ).get(userId, upTo);
+    userId, upTo,
+  );
   const fatFresh = fatRow && daysBetween(fatRow.date, weightRow.date) <= 90;
   return { ...weightRow, body_fat_pct: weightRow.body_fat_pct ?? (fatFresh ? fatRow.body_fat_pct : null) };
 }
 
-export function getProfile(db, userId) {
-  return db.prepare('SELECT * FROM profiles WHERE user_id = ?').get(userId) || {};
+export async function getProfile(db, userId) {
+  return (await db.get('SELECT * FROM profiles WHERE user_id = ?', userId)) || {};
 }
 
-export function buildAnalytics(db, userId, { days, end }) {
+export async function buildAnalytics(db, userId, { days, end }) {
   const start = addDays(end, -(days - 1));
-  const profile = getProfile(db, userId);
-  const targets = computeTargets(profile, latestBody(db, userId, end));
+  // birbirinden bağımsız sorgular paralel çalışır (uzak veritabanında gecikmeyi azaltır)
+  const [profile, latest, dailyRows, loggedDates, mealRows, topFoodRows, bodyRows, baseline] = await Promise.all([
+    getProfile(db, userId),
+    latestBody(db, userId, end),
+    db.all(`
+      SELECT date, SUM(kcal) kcal, SUM(protein_g) protein, SUM(carbs_g) carbs, SUM(fat_g) fat, SUM(fiber_g) fiber, COUNT(*) entries
+      FROM entries WHERE user_id = ? AND date BETWEEN ? AND ? GROUP BY date`, userId, start, end),
+    db.all('SELECT DISTINCT date FROM entries WHERE user_id = ? AND date <= ? AND date >= ?', userId, end, addDays(end, -400)),
+    db.all(`
+      SELECT meal, SUM(kcal) kcal, COUNT(*) n FROM entries
+      WHERE user_id = ? AND date BETWEEN ? AND ? GROUP BY meal`, userId, start, end),
+    db.all(`
+      SELECT name, COUNT(*) times, SUM(kcal) kcal, SUM(grams) grams, SUM(protein_g) protein
+      FROM entries WHERE user_id = ? AND date BETWEEN ? AND ?
+      GROUP BY name ORDER BY SUM(kcal) DESC LIMIT 10`, userId, start, end),
+    db.all('SELECT * FROM body_metrics WHERE user_id = ? AND date BETWEEN ? AND ? ORDER BY date', userId, start, end),
+    db.get('SELECT * FROM body_metrics WHERE user_id = ? AND date < ? AND weight_kg IS NOT NULL ORDER BY date DESC LIMIT 1', userId, start),
+  ]);
+  const targets = computeTargets(profile, latest);
   const goal = targets.calorie_goal;
 
   // ── Günlük kalori & makro serisi ─────────────────────────────────────
-  const dailyRows = db.prepare(`
-    SELECT date, SUM(kcal) kcal, SUM(protein_g) protein, SUM(carbs_g) carbs, SUM(fat_g) fat, SUM(fiber_g) fiber, COUNT(*) entries
-    FROM entries WHERE user_id = ? AND date BETWEEN ? AND ? GROUP BY date`).all(userId, start, end);
   const byDate = new Map(dailyRows.map((r) => [r.date, r]));
   const daily = [];
   for (let i = 0; i < days; i++) {
@@ -80,10 +96,7 @@ export function buildAnalytics(db, userId, { days, end }) {
   }
 
   // ardışık kayıt serisi (bugün henüz girilmediyse dünden başlar)
-  const loggedSet = new Set(logged.map((d) => d.date));
-  const allLogged = new Set(db.prepare(
-    'SELECT DISTINCT date FROM entries WHERE user_id = ? AND date <= ? AND date >= ?',
-  ).all(userId, end, addDays(end, -400)).map((r) => r.date));
+  const allLogged = new Set(loggedDates.map((r) => r.date));
   let streak = 0;
   let cursor = allLogged.has(end) ? end : addDays(end, -1);
   while (allLogged.has(cursor)) {
@@ -106,9 +119,6 @@ export function buildAnalytics(db, userId, { days, end }) {
     : null;
 
   // ── Öğün dağılımı & en çok tüketilenler ──────────────────────────────
-  const mealRows = db.prepare(`
-    SELECT meal, SUM(kcal) kcal, COUNT(*) n FROM entries
-    WHERE user_id = ? AND date BETWEEN ? AND ? GROUP BY meal`).all(userId, start, end);
   const mealTotal = mealRows.reduce((s, r) => s + r.kcal, 0);
   const meals = Object.keys(MEAL_LABELS).map((meal) => {
     const r = mealRows.find((m) => m.meal === meal);
@@ -121,11 +131,7 @@ export function buildAnalytics(db, userId, { days, end }) {
     };
   });
 
-  const topFoods = db.prepare(`
-    SELECT name, COUNT(*) times, SUM(kcal) kcal, SUM(grams) grams, SUM(protein_g) protein
-    FROM entries WHERE user_id = ? AND date BETWEEN ? AND ?
-    GROUP BY name ORDER BY SUM(kcal) DESC LIMIT 10`).all(userId, start, end)
-    .map((r) => ({
+  const topFoods = topFoodRows.map((r) => ({
       name: r.name,
       times: r.times,
       kcal: round(r.kcal),
@@ -145,12 +151,6 @@ export function buildAnalytics(db, userId, { days, end }) {
   }));
 
   // ── Vücut ölçümleri ──────────────────────────────────────────────────
-  const bodyRows = db.prepare(
-    'SELECT * FROM body_metrics WHERE user_id = ? AND date BETWEEN ? AND ? ORDER BY date',
-  ).all(userId, start, end);
-  const baseline = db.prepare(
-    'SELECT * FROM body_metrics WHERE user_id = ? AND date < ? AND weight_kg IS NOT NULL ORDER BY date DESC LIMIT 1',
-  ).get(userId, start);
 
   const weightPoints = bodyRows.filter((r) => r.weight_kg);
   const weightSeries = weightPoints.map((r, i, arr) => {
