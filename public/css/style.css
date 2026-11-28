@@ -190,6 +190,14 @@ main { max-width: 1120px; margin: 0 auto; padding: 24px 20px 48px; }
 
 }
 
+/* ── Geçici depolama uyarısı ───────────────────────────────────────── */
+.notice {
+  max-width: 1120px; margin: 12px auto 0; padding: 10px 14px; border-radius: var(--radius-sm);
+  background: var(--warn-soft); color: var(--warn); font-size: 0.88rem; font-weight: 600;
+}
+@media (max-width: 1160px) { .notice { margin: 12px 20px 0; } }
+@media (max-width: 760px) { .notice { margin: 10px 16px 0; } }
+
 /* ── Genel bileşenler ──────────────────────────────────────────────── */
 .page-head { display: flex; align-items: flex-end; justify-content: space-between; gap: 12px; flex-wrap: wrap; margin-bottom: 18px; }
 .page-head p { margin-top: 4px; }

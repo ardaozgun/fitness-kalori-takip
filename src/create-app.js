@@ -254,7 +254,7 @@ export function createApp({ app = express(), db: dbSource, ai, loginRequired = t
   });
 
   app.get('/api/auth/me', (req, res) => {
-    res.json({ user: req.user || null, ai_enabled: ai.enabled, login_required: loginRequired });
+    res.json({ user: req.user || null, ai_enabled: ai.enabled, login_required: loginRequired, storage_temporary: Boolean(db?.temporary) });
   });
 
   app.post('/api/auth/password', requireAuth, authLimiter, async (req, res) => {

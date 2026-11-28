@@ -213,9 +213,8 @@ export function databaseConfig(env = process.env, rootDir = process.cwd()) {
     return { error: 'DATABASE_URL geçersiz: "postgresql://" ile başlayan Supabase bağlantı adresini girin. Ayrıntılar README dosyasında.' };
   }
   if (env.VERCEL) {
-    return {
-      error: 'Veritabanı ayarlanmamış: Vercel projesinde DATABASE_URL (Supabase bağlantı adresi) tanımlayın ve yeniden yayınlayın. Ayrıntılar README dosyasında.',
-    };
+    // Bulut veritabanı bağlanana kadar geçici depolama: sunucu yeniden başlayınca veriler silinebilir
+    return { kind: 'node-sqlite', path: '/tmp/kalori.db', temporary: true, remote: false };
   }
   const file = env.DB_FILE || path.join(rootDir, 'data', 'kalori.db');
   return { kind: 'libsql', url: file === ':memory:' ? ':memory:' : `file:${file}`, remote: false };
@@ -260,6 +259,7 @@ export async function openDatabase(config) {
   const cfg = typeof config === 'string' ? { url: config === ':memory:' ? ':memory:' : `file:${config}` } : config;
   if (cfg.error) throw new Error(cfg.error);
   if (cfg.kind === 'postgres') return openPostgres(cfg);
+  if (cfg.kind === 'node-sqlite') return openNodeSqlite(cfg);
   let client;
   if (cfg.url === ':memory:' || cfg.url.startsWith('file:')) {
     if (cfg.url.startsWith('file:')) fs.mkdirSync(path.dirname(cfg.url.slice(5)), { recursive: true });
@@ -409,6 +409,69 @@ async function openPostgres(cfg) {
     },
     close() {
       return pool.end();
+    },
+  };
+}
+
+/* ───────────────────── Geçici depolama (Node'un dahili SQLite'ı) ───────────────────── */
+
+/** Vercel'de bulut veritabanı yokken /tmp altında çalışır; yerel ikili dosya gerektirmez. */
+async function openNodeSqlite(cfg) {
+  let DatabaseSync;
+  try {
+    ({ DatabaseSync } = await import('node:sqlite'));
+  } catch {
+    throw new Error('Veritabanı ayarlanmamış: Vercel projesinde DATABASE_URL (Supabase bağlantı adresi) tanımlayın ve yeniden yayınlayın.');
+  }
+  if (cfg.path !== ':memory:') fs.mkdirSync(path.dirname(cfg.path), { recursive: true });
+  const sqlite = new DatabaseSync(cfg.path);
+  sqlite.exec('PRAGMA foreign_keys = ON');
+  for (const statement of SCHEMA) sqlite.exec(statement);
+
+  const plain = (row) => ({ ...row });
+  function params(sql, args) {
+    if (args.length === 1 && args[0] && typeof args[0] === 'object' && !Array.isArray(args[0])) {
+      // yalnızca sorguda geçen @isimler bağlanır (fazlası hata verir)
+      const used = new Set([...sql.matchAll(/@([a-z_][a-z0-9_]*)/gi)].map((m) => m[1]));
+      return [Object.fromEntries([...used].map((k) => [k, normArg(args[0][k])]))];
+    }
+    return args.map(normArg);
+  }
+  function exec(sql, args) {
+    const stmt = sqlite.prepare(sql);
+    if (/\bRETURNING\b/i.test(sql) || /^\s*(SELECT|WITH|PRAGMA)\b/i.test(sql)) {
+      const rows = stmt.all(...params(sql, args)).map(plain);
+      return { rows, changes: rows.length, lastInsertRowid: rows[0]?.id ?? null };
+    }
+    const r = stmt.run(...params(sql, args));
+    return { rows: [], changes: Number(r.changes), lastInsertRowid: Number(r.lastInsertRowid) };
+  }
+
+  return {
+    kind: 'node-sqlite',
+    temporary: Boolean(cfg.temporary),
+    async all(sql, ...args) {
+      return exec(sql, args).rows;
+    },
+    async get(sql, ...args) {
+      return exec(sql, args).rows[0];
+    },
+    async run(sql, ...args) {
+      return exec(sql, args);
+    },
+    async batch(statements) {
+      sqlite.exec('BEGIN');
+      try {
+        const out = statements.map(([sql, ...args]) => exec(sql, args));
+        sqlite.exec('COMMIT');
+        return out;
+      } catch (err) {
+        sqlite.exec('ROLLBACK');
+        throw err;
+      }
+    },
+    close() {
+      sqlite.close();
     },
   };
 }

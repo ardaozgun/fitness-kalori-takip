@@ -35,9 +35,13 @@ let disabledBase;
 const openedDbs = [];
 
 // TEST_DATABASE_URL=postgresql://… verilirse testler PostgreSQL (Supabase ile aynı motor) üzerinde koşar
+// TEST_DB=node-sqlite verilirse Vercel'deki geçici depolama adaptörüyle koşar
 const PG_URL = process.env.TEST_DATABASE_URL;
 async function freshDb() {
-  const db = PG_URL ? await openDatabase({ kind: 'postgres', url: PG_URL }) : await openDatabase(':memory:');
+  let db;
+  if (PG_URL) db = await openDatabase({ kind: 'postgres', url: PG_URL });
+  else if (process.env.TEST_DB === 'node-sqlite') db = await openDatabase({ kind: 'node-sqlite', path: ':memory:' });
+  else db = await openDatabase(':memory:');
   openedDbs.push(db);
   return db;
 }
@@ -278,18 +282,24 @@ test('hesap silme tüm veriyi kaldırır', async () => {
   assert.equal((await api('/auth/login', { method: 'POST', body: { email: 'gul@test.com', password: '123456' } })).status, 401);
 });
 
-test('Vercel\'de veritabanı ayarlanmamışsa anlaşılır hata verir', async () => {
+test('Vercel\'de veritabanı yoksa geçici depolamayla çalışır ve bunu bildirir', async () => {
   const cfg = databaseConfig({ VERCEL: '1' });
-  assert.ok(cfg.error);
-  const app = createApp({ db: openDatabase(cfg), ai: createAI({ client: fakeClient, foods: FOODS }) });
+  assert.deepEqual(cfg, { kind: 'node-sqlite', path: '/tmp/kalori.db', temporary: true, remote: false });
+  const app = createApp({ db: openDatabase({ ...cfg, path: ':memory:' }), ai: createAI({ client: fakeClient, foods: FOODS }), loginRequired: false });
   const s = await new Promise((resolve) => { const x = app.listen(0, '127.0.0.1', () => resolve(x)); });
+  const B = `http://127.0.0.1:${s.address().port}/api`;
   try {
-    const res = await fetch(`http://127.0.0.1:${s.address().port}/api/auth/me`);
-    assert.equal(res.status, 503);
-    assert.match((await res.json()).error, /DATABASE_URL/);
+    const me = await (await fetch(`${B}/auth/me`)).json();
+    assert.equal(me.storage_temporary, true);
+    assert.equal(me.login_required, false);
+    const add = await fetch(`${B}/entries`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ date: today, meal: 'lunch', items: [{ food_key: 'lahmacun', grams: 130 }] }) });
+    assert.equal(add.status, 201);
+    assert.equal((await add.json()).totals.kcal, 305.5);
   } finally {
     s.close();
   }
+  // geçersiz adres yine anlaşılır hata verir
+  assert.match(databaseConfig({ VERCEL: '1', DATABASE_URL: 'abc' }).error, /postgresql/);
 });
 
 test('giriş kapalı (yerel mod): oturum olmadan tek yerel kullanıcıyla çalışır', async () => {

@@ -21,8 +21,8 @@ if (!process.env.VERCEL && fs.existsSync(envFile) && typeof process.loadEnvFile 
 const dbConfig = databaseConfig(process.env, here);
 const db = () => openDatabase(dbConfig); // ilk istekte açılır; geçici hatada yeniden denenir
 const ai = createAI({ model: process.env.AI_MODEL || DEFAULT_MODEL, foods: FOODS });
-// Giriş şimdilik yerelde kapalı (tek kullanıcı). Açmak için: LOGIN_REQUIRED=true. Vercel'de varsayılan olarak açık.
-const loginRequired = process.env.LOGIN_REQUIRED ? process.env.LOGIN_REQUIRED === 'true' : Boolean(process.env.VERCEL);
+// Giriş şimdilik kapalı (tek kullanıcı). Kullanıcı hesaplarını açmak için: LOGIN_REQUIRED=true
+const loginRequired = process.env.LOGIN_REQUIRED === 'true';
 const app = createApp({ app: express(), db, ai, loginRequired });
 
 export default app;

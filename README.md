@@ -27,7 +27,7 @@ Kalori, makro, kilo ve vücut yağ oranı takip uygulaması. Her kullanıcı ken
 
 Vercel'de sunucunun diski kalıcı değildir. Bu yüzden kullanıcı hesapları ve kayıtlar bir bulut veritabanında tutulur; önerilen seçenek **Supabase**'tir (PostgreSQL, ücretsiz plan). Tablolar ilk istekte kendiliğinden oluşur.
 
-1. **Projeyi Vercel'e aktar:** [vercel.com](https://vercel.com) → **Add New… → Project** → `fitness-kalori-takip` → **Import** → **Deploy**. Ayarlara dokunma. Veritabanı bağlanana kadar "Veritabanı ayarlanmamış" uyarısı görmen normaldir.
+1. **Projeyi Vercel'e aktar:** [vercel.com](https://vercel.com) → **Add New… → Project** → `fitness-kalori-takip` → **Import** → **Deploy**. Ayarlara dokunma. Site hemen çalışır, ama veritabanı bağlanana kadar kayıtlar geçicidir (sayfanın üstünde sarı uyarı görünür) ve sunucu yeniden başlayınca silinebilir.
 2. **Supabase bağlantı adresini al:** [supabase.com](https://supabase.com) → projen (yoksa **New project**; şifreyi not al) → üstteki **Connect** düğmesi.
    - **Transaction pooler** bölümündeki adresi kopyala. Şuna benzer: `postgresql://postgres.abcd:[YOUR-PASSWORD]@aws-0-eu-central-1.pooler.supabase.com:6543/postgres`
    - `[YOUR-PASSWORD]` kısmını köşeli parantezlerle birlikte silip yerine veritabanı şifreni yaz.
@@ -58,7 +58,7 @@ npm start
 
 Ardından tarayıcıda **http://localhost:3000** adresini aç. Site doğrudan panelle açılır.
 
-> **Giriş şimdilik kapalı (yerel mod):** Kendi bilgisayarında giriş sayfası yoktur; tek bir yerel kullanıcıyla çalışırsın. Adını Profil sayfasından değiştirebilirsin. Kullanıcı hesaplarını açmak için `.env` dosyasına `LOGIN_REQUIRED=true` yaz. Vercel'de giriş her zaman açıktır. Giriş kapalıyken sunucu adresini bilen ve aynı ağda olan herkes verileri görebilir, bu yüzden bu modu yalnızca kendi bilgisayarında kullan.
+> **Giriş şimdilik kapalı:** Giriş sayfası yoktur (bilgisayarında da, Vercel'de de); herkes tek bir ortak kullanıcıyla çalışır. Adını Profil sayfasından değiştirebilirsin. Kullanıcı hesaplarını açmak için `LOGIN_REQUIRED=true` ayarla: bilgisayarında `.env` dosyasına, Vercel'de **Settings → Environment Variables** kısmına yaz. Giriş kapalıyken site adresini bilen herkes aynı verileri görür ve değiştirebilir, bu yüzden adresi paylaşma.
 
  Yerelde veritabanı `data/kalori.db` dosyasıdır ve ilk çalıştırmada kendiliğinden oluşur. `.env` içine `DATABASE_URL` yazarsan yerelde de canlı (Supabase) veritabanını kullanırsın.
 
@@ -83,7 +83,7 @@ Vercel'de yayınladıysan telefondan `https://<proje-adın>.vercel.app` adresine
 | `POSTGRES_URL` | — | Vercel'in Supabase entegrasyonunun eklediği adres (otomatik tanınır) |
 | `TURSO_DATABASE_URL` / `TURSO_AUTH_TOKEN` | — | Supabase yerine Turso kullanılacaksa |
 | `ANTHROPIC_API_KEY` | — | Fotoğraf analizi ve yapay zeka yedeği için |
-| `LOGIN_REQUIRED` | yerelde `false`, Vercel'de `true` | Giriş sayfası ve kullanıcı hesapları |
+| `LOGIN_REQUIRED` | `false` | `true` yapılırsa giriş sayfası ve kullanıcı hesapları açılır |
 | `PORT` | `3000` | Sunucu portu (yalnızca yerel) |
 | `DB_FILE` | `data/kalori.db` | Bulut veritabanı tanımlı değilken kullanılan yerel SQLite dosyası |
 | `AI_MODEL` | `claude-opus-5-5` | Kullanılacak Claude modeli |

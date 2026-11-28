@@ -28,7 +28,7 @@ const ROUTES = {
   '/profil': { page: profilePage, title: 'Profil' },
 };
 
-const state = { user: null, aiEnabled: false, loginRequired: true, cleanup: null };
+const state = { user: null, aiEnabled: false, loginRequired: true, storageTemporary: false, cleanup: null };
 const root = document.getElementById('app');
 
 export function navigate(path) {
@@ -123,6 +123,12 @@ export async function refreshSession() {
   state.user = me.user;
   state.aiEnabled = me.ai_enabled;
   state.loginRequired = me.login_required !== false;
+  state.storageTemporary = Boolean(me.storage_temporary);
+  const notice = document.getElementById('notice');
+  notice.classList.toggle('hidden', !state.storageTemporary);
+  notice.textContent = state.storageTemporary
+    ? '⚠️ Veritabanı bağlı değil: kayıtlar geçici, sunucu yeniden başlayınca silinebilir.'
+    : '';
 }
 
 setUnauthorizedHandler(() => {
