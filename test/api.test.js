@@ -292,6 +292,31 @@ test('Vercel\'de veritabanı ayarlanmamışsa anlaşılır hata verir', async ()
   }
 });
 
+test('giriş kapalı (yerel mod): oturum olmadan tek yerel kullanıcıyla çalışır', async () => {
+  const db = await freshDb();
+  const app = createApp({ db, ai: createAI({ client: fakeClient, foods: FOODS }), loginRequired: false });
+  const s = await new Promise((resolve) => { const x = app.listen(0, '127.0.0.1', () => resolve(x)); });
+  const B = `http://127.0.0.1:${s.address().port}/api`;
+  const json = { 'Content-Type': 'application/json' };
+  try {
+    const me = await (await fetch(`${B}/auth/me`)).json();
+    assert.equal(me.login_required, false);
+    assert.equal(me.user.name, 'Kullanıcı');
+    const add = await fetch(`${B}/entries`, { method: 'POST', headers: json, body: JSON.stringify({ date: today, meal: 'snack', items: [{ food_key: 'muz', grams: 120 }] }) });
+    assert.equal(add.status, 201);
+    // çerez yok ama aynı kullanıcı: kayıt görünür
+    const day = await (await fetch(`${B}/entries?date=${today}`)).json();
+    assert.equal(day.entries.length, 1);
+    // ad değişikliği hemen yansır
+    await fetch(`${B}/profile`, { method: 'PUT', headers: json, body: JSON.stringify({ name: 'Deniz' }) });
+    assert.equal((await (await fetch(`${B}/auth/me`)).json()).user.name, 'Deniz');
+  } finally {
+    s.close();
+  }
+  // varsayılan (giriş açık) uygulamada oturumsuz istek reddedilir
+  assert.equal((await client()('/entries')).status, 401);
+});
+
 test('Turso adresi verilince uzak bağlantı seçilir', () => {
   const cfg = databaseConfig({ TURSO_DATABASE_URL: 'libsql://ornek.turso.io', TURSO_AUTH_TOKEN: 'x', VERCEL: '1' });
   assert.deepEqual(cfg, { kind: 'libsql', url: 'libsql://ornek.turso.io', authToken: 'x', remote: true });

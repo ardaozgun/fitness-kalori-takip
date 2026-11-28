@@ -56,7 +56,11 @@ npm install
 npm start
 ```
 
-Ardından tarayıcıda **http://localhost:3000** adresini aç. Yerelde veritabanı `data/kalori.db` dosyasıdır ve ilk çalıştırmada kendiliğinden oluşur. `.env` içine `DATABASE_URL` yazarsan yerelde de canlı (Supabase) veritabanını kullanırsın.
+Ardından tarayıcıda **http://localhost:3000** adresini aç. Site doğrudan panelle açılır.
+
+> **Giriş şimdilik kapalı (yerel mod):** Kendi bilgisayarında giriş sayfası yoktur; tek bir yerel kullanıcıyla çalışırsın. Adını Profil sayfasından değiştirebilirsin. Kullanıcı hesaplarını açmak için `.env` dosyasına `LOGIN_REQUIRED=true` yaz. Vercel'de giriş her zaman açıktır. Giriş kapalıyken sunucu adresini bilen ve aynı ağda olan herkes verileri görebilir, bu yüzden bu modu yalnızca kendi bilgisayarında kullan.
+
+ Yerelde veritabanı `data/kalori.db` dosyasıdır ve ilk çalıştırmada kendiliğinden oluşur. `.env` içine `DATABASE_URL` yazarsan yerelde de canlı (Supabase) veritabanını kullanırsın.
 
 ### Fotoğraftan yemek tanımayı açmak
 
@@ -79,6 +83,7 @@ Vercel'de yayınladıysan telefondan `https://<proje-adın>.vercel.app` adresine
 | `POSTGRES_URL` | — | Vercel'in Supabase entegrasyonunun eklediği adres (otomatik tanınır) |
 | `TURSO_DATABASE_URL` / `TURSO_AUTH_TOKEN` | — | Supabase yerine Turso kullanılacaksa |
 | `ANTHROPIC_API_KEY` | — | Fotoğraf analizi ve yapay zeka yedeği için |
+| `LOGIN_REQUIRED` | yerelde `false`, Vercel'de `true` | Giriş sayfası ve kullanıcı hesapları |
 | `PORT` | `3000` | Sunucu portu (yalnızca yerel) |
 | `DB_FILE` | `data/kalori.db` | Bulut veritabanı tanımlı değilken kullanılan yerel SQLite dosyası |
 | `AI_MODEL` | `claude-opus-5-5` | Kullanılacak Claude modeli |

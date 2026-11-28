@@ -28,7 +28,7 @@ const ROUTES = {
   '/profil': { page: profilePage, title: 'Profil' },
 };
 
-const state = { user: null, aiEnabled: false, cleanup: null };
+const state = { user: null, aiEnabled: false, loginRequired: true, cleanup: null };
 const root = document.getElementById('app');
 
 export function navigate(path) {
@@ -91,6 +91,7 @@ async function render() {
     params,
     user: state.user,
     aiEnabled: state.aiEnabled,
+    loginRequired: state.loginRequired,
     navigate,
     setUser(user) {
       state.user = user;
@@ -121,6 +122,7 @@ export async function refreshSession() {
   const me = await api('/auth/me');
   state.user = me.user;
   state.aiEnabled = me.ai_enabled;
+  state.loginRequired = me.login_required !== false;
 }
 
 setUnauthorizedHandler(() => {

@@ -1,4 +1,5 @@
 import express from 'express';
+import crypto from 'node:crypto';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import {
@@ -115,13 +116,16 @@ function entryOut(row) {
   };
 }
 
+export const LOCAL_USER_EMAIL = 'yerel@kalori.local';
+
 /**
  * Tüm rotaları verilen Express uygulamasına kurar.
- * @param {{app?: import('express').Express, db: (() => Promise<object>)|Promise<object>|object, ai: ReturnType<typeof import('./ai.js').createAI>}} deps
+ * @param {{app?: import('express').Express, db: (() => Promise<object>)|Promise<object>|object, ai: ReturnType<typeof import('./ai.js').createAI>, loginRequired?: boolean}} deps
  *   db: veritabanı, ona çözülen Promise ya da onu açan fonksiyon. Fonksiyon verilirse bağlantı
  *   başarısız olduğunda bir sonraki istekte yeniden denenir (sunucusuz ortamda geçici hatalara karşı).
+ *   loginRequired: false ise giriş istenmez; tüm istekler tek bir yerel kullanıcıya ait olur.
  */
-export function createApp({ app = express(), db: dbSource, ai }) {
+export function createApp({ app = express(), db: dbSource, ai, loginRequired = true }) {
   let db = null;
   let pending = null;
   function dbReady() {
@@ -176,6 +180,34 @@ export function createApp({ app = express(), db: dbSource, ai }) {
   });
   app.use('/api', sessionMiddleware(() => db));
 
+  // Giriş kapalıysa (yerel mod) oturumu olmayan her istek tek yerel kullanıcıya bağlanır
+  let localUserCache = null;
+  async function localUser() {
+    if (localUserCache) return { ...localUserCache };
+    const find = () => db.get('SELECT id, email, name FROM users WHERE email = ?', LOCAL_USER_EMAIL);
+    let row = await find();
+    if (!row) {
+      try {
+        await db.batch([
+          // rastgele, kimsenin bilmediği bir şifre: bu hesapla giriş formundan oturum açılamaz
+          ['INSERT INTO users (email, name, password_hash) VALUES (?, ?, ?)', LOCAL_USER_EMAIL, 'Kullanıcı', hashPassword(crypto.randomBytes(24).toString('hex'))],
+          ['INSERT INTO profiles (user_id) SELECT id FROM users WHERE email = ?', LOCAL_USER_EMAIL],
+        ]);
+      } catch (err) {
+        if (!/UNIQUE/i.test(String(err.message))) throw err; // aynı anda iki istek oluşturduysa sorun değil
+      }
+      row = await find();
+    }
+    localUserCache = row;
+    return { ...row };
+  }
+  if (!loginRequired) {
+    app.use('/api', async (req, _res, next) => {
+      if (!req.user) req.user = await localUser();
+      next();
+    });
+  }
+
   const authLimiter = rateLimiter({ windowMs: 15 * 60_000, max: 30 });
 
   // ── Kimlik doğrulama ────────────────────────────────────────────────
@@ -222,7 +254,7 @@ export function createApp({ app = express(), db: dbSource, ai }) {
   });
 
   app.get('/api/auth/me', (req, res) => {
-    res.json({ user: req.user || null, ai_enabled: ai.enabled });
+    res.json({ user: req.user || null, ai_enabled: ai.enabled, login_required: loginRequired });
   });
 
   app.post('/api/auth/password', requireAuth, authLimiter, async (req, res) => {
@@ -305,6 +337,7 @@ export function createApp({ app = express(), db: dbSource, ai }) {
       const name = str(b.name, 'Ad', { min: 2, max: 60 });
       await db.run('UPDATE users SET name = ? WHERE id = ?', name, req.user.id);
       req.user.name = name;
+      localUserCache = null;
     }
     await db.run(`
       INSERT INTO profiles (user_id, gender, birth_date, height_cm, activity_level, goal, target_weight_kg, weekly_rate_kg, calorie_goal, protein_pct, carbs_pct, fat_pct, updated_at)

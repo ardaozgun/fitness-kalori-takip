@@ -156,7 +156,10 @@ export async function render(root, ctx) {
         : h('p', { class: 'small muted' }, 'Listede olmayan bir yiyeceği "Kalori Hesapla" sayfasında özel besin olarak ekleyebilirsin.'));
 
     /* ── hesap ── */
-    const accountCard = h('div', { class: 'card' },
+    const accountCard = !ctx.loginRequired ? h('div', { class: 'card' },
+      h('div', { class: 'card-head' }, h('h2', {}, 'Hesap')),
+      h('p', { class: 'small muted' }, 'Giriş şu an kapalı (yerel mod): bu bilgisayarda tek kullanıcı olarak çalışıyorsun ve verilerin buradaki veritabanında saklanıyor.'))
+      : h('div', { class: 'card' },
       h('div', { class: 'card-head' }, h('h2', {}, 'Hesap'), h('span', { class: 'sub' }, data.user.email)),
       h('div', { class: 'row' },
         h('button', { class: 'btn', type: 'button', onclick: changePassword }, '🔑 Şifre değiştir'),
