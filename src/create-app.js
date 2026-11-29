@@ -29,6 +29,21 @@ class HttpError extends Error {
 }
 const bad = (message) => new HttpError(400, message);
 
+/** Telefon numarasını "+905321234567" biçimine getirir (SMS gönderilmez, yalnızca kaydedilir) */
+export function normalizePhone(value) {
+  const raw = String(value ?? '').trim();
+  if (!raw) return null;
+  let digits = raw.replace(/[\s().-]/g, '');
+  if (!/^\+?\d+$/.test(digits)) throw bad('Telefon numarası yalnızca rakamlardan oluşmalı (ör. 0532 123 45 67).');
+  if (digits.startsWith('+')) digits = digits.slice(1);
+  else if (digits.startsWith('00')) digits = digits.slice(2);
+  else if (/^0\d{10}$/.test(digits)) digits = `90${digits.slice(1)}`; // 05321234567
+  else if (/^5\d{9}$/.test(digits)) digits = `90${digits}`; // 5321234567
+  if (digits.length < 10 || digits.length > 15) throw bad('Telefon numarası geçersiz (ör. 0532 123 45 67).');
+  if (digits.startsWith('90') && !/^90\d{10}$/.test(digits)) throw bad('Türkiye numarası 10 haneli olmalı (ör. 0532 123 45 67).');
+  return `+${digits}`;
+}
+
 function isDate(v) {
   if (typeof v !== 'string' || !DATE_RE.test(v)) return false;
   const d = new Date(`${v}T00:00:00Z`);
@@ -171,7 +186,7 @@ export const LOCAL_USER_EMAIL = 'yerel@kalori.local';
  *   başarısız olduğunda bir sonraki istekte yeniden denenir (sunucusuz ortamda geçici hatalara karşı).
  *   loginRequired: false ise giriş istenmez; tüm istekler tek bir yerel kullanıcıya ait olur.
  */
-export function createApp({ app = express(), db: dbSource, ai, loginRequired = true, adminEmails = [] }) {
+export function createApp({ app = express(), db: dbSource, ai, loginRequired = true, adminEmails = [], clock = () => Date.now() }) {
   const ADMIN_EMAILS = adminEmails.map((e) => String(e).trim().toLowerCase()).filter(Boolean);
   /** Yönetici: ADMIN_EMAILS tanımlıysa o e-postalar, değilse 1 numaralı üye (#001). Girişsiz modda kimse. */
   const isAdminUser = (u) => loginRequired && Boolean(u) && (ADMIN_EMAILS.length ? ADMIN_EMAILS.includes(String(u.email).toLowerCase()) : u.member_no === 1);
@@ -235,14 +250,14 @@ export function createApp({ app = express(), db: dbSource, ai, loginRequired = t
     }
   }
   /** Kullanıcıyı sıradaki üye numarasıyla (#001, #002…) ekler; aynı anda iki kayıtta numara çakışırsa yeniden dener */
-  async function insertUserWithNumber(email, name, passwordHash) {
+  async function insertUserWithNumber(email, name, passwordHash, phone = null) {
     for (let attempt = 0; attempt < 5; attempt++) {
       try {
         // sayaç ve kullanıcı tek işlemde: e-posta alınmışsa sayaç da geri alınır
         const [, created] = await db.batch([
           ['UPDATE counters SET value = value + 1 WHERE name = ?', 'member_no'],
-          ['INSERT INTO users (email, name, password_hash, member_no) VALUES (?, ?, ?, (SELECT value FROM counters WHERE name = ?)) RETURNING id, member_no',
-            email, name, passwordHash, 'member_no'],
+          ['INSERT INTO users (email, name, password_hash, phone, member_no) VALUES (?, ?, ?, ?, (SELECT value FROM counters WHERE name = ?)) RETURNING id, member_no',
+            email, name, passwordHash, phone, 'member_no'],
           ['INSERT INTO profiles (user_id) SELECT id FROM users WHERE email = ?', email],
         ]);
         return created.rows[0];
@@ -291,6 +306,8 @@ export function createApp({ app = express(), db: dbSource, ai, loginRequired = t
 
   app.post('/api/auth/register', authLimiter, async (req, res) => {
     const name = str(req.body?.name, 'Ad', { min: 2, max: 60 });
+    const phone = normalizePhone(req.body?.phone);
+    if (!phone) throw bad('Telefon numaranı gir (ör. 0532 123 45 67).');
     const email = str(req.body?.email, 'E-posta', { min: 1, max: 120 }).toLowerCase();
     const password = typeof req.body?.password === 'string' ? req.body.password : '';
     if (!EMAIL_RE.test(email)) throw bad('Geçerli bir e-posta adresi girin.');
@@ -302,19 +319,19 @@ export function createApp({ app = express(), db: dbSource, ai, loginRequired = t
     const local = await db.get('SELECT id FROM users WHERE email = ?', LOCAL_USER_EMAIL);
     if (local) {
       const [claimed] = await db.batch([
-        ['UPDATE users SET email = ?, name = ?, password_hash = ? WHERE id = ? AND email = ?', email, name, hashPassword(password), local.id, LOCAL_USER_EMAIL],
+        ['UPDATE users SET email = ?, name = ?, password_hash = ?, phone = ? WHERE id = ? AND email = ?', email, name, hashPassword(password), phone, local.id, LOCAL_USER_EMAIL],
         ['DELETE FROM sessions WHERE user_id = ?', local.id],
       ]);
       if (claimed.changes) {
         localUserCache = null;
-        await createSession(db, req, res, local.id);
+        await createSession(db, req, res, local.id, 'register');
         const { member_no: memberNo } = await db.get('SELECT member_no FROM users WHERE id = ?', local.id);
         return res.status(201).json({ user: { id: local.id, email, name, member_no: memberNo }, claimed_local_data: true });
       }
     }
-    const created = await insertUserWithNumber(email, name, hashPassword(password));
+    const created = await insertUserWithNumber(email, name, hashPassword(password), phone);
     userId = created.id;
-    await createSession(db, req, res, userId);
+    await createSession(db, req, res, userId, 'register');
     res.status(201).json({ user: { id: userId, email, name, member_no: created.member_no } });
   });
 
@@ -324,7 +341,7 @@ export function createApp({ app = express(), db: dbSource, ai, loginRequired = t
     const user = email ? await userByEmail(email) : null;
     const ok = verifyPassword(password, user ? user.password_hash : DUMMY_HASH);
     if (!user || !ok) throw new HttpError(401, 'E-posta veya şifre hatalı.');
-    await createSession(db, req, res, user.id);
+    await createSession(db, req, res, user.id, 'login');
     res.json({ user: { id: user.id, email: user.email, name: user.name, member_no: user.member_no } });
   });
 
@@ -348,7 +365,7 @@ export function createApp({ app = express(), db: dbSource, ai, loginRequired = t
       ['UPDATE users SET password_hash = ? WHERE id = ?', hashPassword(next), req.user.id],
       ['DELETE FROM sessions WHERE user_id = ?', req.user.id],
     ]);
-    await createSession(db, req, res, req.user.id);
+    await createSession(db, req, res, req.user.id, 'password');
     res.json({ ok: true });
   });
 
@@ -362,6 +379,8 @@ export function createApp({ app = express(), db: dbSource, ai, loginRequired = t
       ['DELETE FROM meal_photos WHERE user_id = ?', id],
       ['DELETE FROM custom_foods WHERE user_id = ?', id],
       ['DELETE FROM saved_menus WHERE user_id = ?', id],
+      ['DELETE FROM logins WHERE user_id = ?', id],
+      ['DELETE FROM activity WHERE user_id = ?', id],
       ['DELETE FROM body_metrics WHERE user_id = ?', id],
       ['DELETE FROM profiles WHERE user_id = ?', id],
       ['DELETE FROM sessions WHERE user_id = ?', id],
@@ -374,16 +393,35 @@ export function createApp({ app = express(), db: dbSource, ai, loginRequired = t
   // Bundan sonraki tüm /api uçları giriş gerektirir
   app.use('/api', (req, res, next) => (req.path.startsWith('/auth/') ? next() : requireAuth(req, res, next)));
 
+  // ── Uygulamada geçirilen süre ───────────────────────────────────────
+  // Sayfa açık ve görünürken tarayıcı dakikada bir sinyal gönderir; her sinyal 1 dakika sayılır.
+  // Aynı anda birden çok sekme açıksa 55 saniyeden sık gelen sinyaller sayılmaz.
+  app.post('/api/activity/ping', async (req, res) => {
+    const date = isDate(req.body?.date) ? req.body.date : todayLocal();
+    const now = clock();
+    const statements = [[`
+      INSERT INTO activity (user_id, date, seconds, last_ping) VALUES (?, ?, 60, ?)
+      ON CONFLICT (user_id, date) DO UPDATE SET
+        seconds = activity.seconds + CASE WHEN ? - activity.last_ping >= 55000 THEN 60 ELSE 0 END,
+        last_ping = CASE WHEN ? - activity.last_ping >= 55000 THEN ? ELSE activity.last_ping END`,
+    req.user.id, date, now, now, now, now]];
+    if (req.sessionTokenHash) statements.push(['UPDATE sessions SET last_seen_at = ? WHERE token_hash = ?', now, req.sessionTokenHash]);
+    await db.batch(statements);
+    res.json({ ok: true });
+  });
+
   // ── Profil & hedefler ───────────────────────────────────────────────
   async function targetsFor(userId, upTo) {
     const [profile, latest] = await Promise.all([getProfile(db, userId), latestBody(db, userId, upTo)]);
     return computeTargets(profile, latest);
   }
 
+  const phoneOf = async (userId) => (await db.get('SELECT phone FROM users WHERE id = ?', userId))?.phone ?? null;
+
   app.get('/api/profile', async (req, res) => {
-    const [profile, targets] = await Promise.all([getProfile(db, req.user.id), targetsFor(req.user.id)]);
+    const [profile, targets, phone] = await Promise.all([getProfile(db, req.user.id), targetsFor(req.user.id), phoneOf(req.user.id)]);
     res.json({
-      user: req.user,
+      user: { ...req.user, phone },
       profile,
       targets,
       activity_levels: Object.entries(ACTIVITY_LEVELS).map(([key, v]) => ({ key, ...v })),
@@ -420,6 +458,9 @@ export function createApp({ app = express(), db: dbSource, ai, loginRequired = t
       req.user.name = name;
       localUserCache = null;
     }
+    if (b.phone !== undefined) {
+      await db.run('UPDATE users SET phone = ? WHERE id = ?', normalizePhone(b.phone), req.user.id);
+    }
     await db.run(`
       INSERT INTO profiles (user_id, gender, birth_date, height_cm, activity_level, goal, target_weight_kg, weekly_rate_kg, calorie_goal, protein_pct, carbs_pct, fat_pct, updated_at)
       VALUES (@user_id, @gender, @birth_date, @height_cm, @activity_level, @goal, @target_weight_kg, @weekly_rate_kg, @calorie_goal, @protein_pct, @carbs_pct, @fat_pct, CURRENT_TIMESTAMP)
@@ -428,7 +469,7 @@ export function createApp({ app = express(), db: dbSource, ai, loginRequired = t
         protein_pct=@protein_pct, carbs_pct=@carbs_pct, fat_pct=@fat_pct, updated_at=CURRENT_TIMESTAMP
     `, { user_id: req.user.id, ...values });
     const [profile, targets] = await Promise.all([getProfile(db, req.user.id), targetsFor(req.user.id)]);
-    res.json({ user: req.user, profile, targets });
+    res.json({ user: { ...req.user, phone: await phoneOf(req.user.id) }, profile, targets });
   });
 
   // ── Besinler ────────────────────────────────────────────────────────
@@ -864,7 +905,7 @@ export function createApp({ app = express(), db: dbSource, ai, loginRequired = t
     return v ?? null;
   };
   async function adminTarget(req) {
-    const u = await db.get('SELECT id, member_no, name, email, created_at FROM users WHERE id = ?', Number(req.params.id));
+    const u = await db.get('SELECT id, member_no, name, email, phone, created_at FROM users WHERE id = ?', Number(req.params.id));
     if (!u) throw new HttpError(404, 'Üye bulunamadı.');
     return { ...u, created_at: isoTime(u.created_at), is_admin: isAdminUser(u), local: u.email === LOCAL_USER_EMAIL };
   }
@@ -873,8 +914,12 @@ export function createApp({ app = express(), db: dbSource, ai, loginRequired = t
     const today = isDate(req.query.today) ? req.query.today : todayLocal();
     const [users, totals, active] = await Promise.all([
       db.all(`
-        SELECT u.id, u.member_no, u.name, u.email, u.created_at,
+        SELECT u.id, u.member_no, u.name, u.email, u.phone, u.created_at,
           p.gender, p.birth_date, p.height_cm, p.goal, p.target_weight_kg,
+          (SELECT SUM(a.seconds) FROM activity a WHERE a.user_id = u.id) AS active_seconds,
+          (SELECT MAX(a.last_ping) FROM activity a WHERE a.user_id = u.id) AS last_ping,
+          (SELECT l.device FROM logins l WHERE l.user_id = u.id ORDER BY l.id DESC LIMIT 1) AS last_device,
+          (SELECT COUNT(*) FROM logins l WHERE l.user_id = u.id) AS login_count,
           (SELECT COUNT(*) FROM entries e WHERE e.user_id = u.id) AS entry_count,
           (SELECT COUNT(DISTINCT e.date) FROM entries e WHERE e.user_id = u.id) AS logged_days,
           (SELECT MAX(e.date) FROM entries e WHERE e.user_id = u.id) AS last_entry_date,
@@ -885,10 +930,21 @@ export function createApp({ app = express(), db: dbSource, ai, loginRequired = t
       db.get('SELECT (SELECT COUNT(*) FROM entries) AS entries, (SELECT COUNT(*) FROM saved_menus) AS menus, (SELECT COUNT(*) FROM body_metrics) AS body'),
       db.get('SELECT COUNT(DISTINCT user_id) AS n FROM entries WHERE date >= ?', addDays(today, -6)),
     ]);
+    const usage = await db.get('SELECT SUM(seconds) AS s, COUNT(DISTINCT user_id) AS n FROM activity WHERE date >= ?', addDays(today, -6));
     res.json({
-      totals: { users: users.length, active_7d: active?.n || 0, entries: totals?.entries || 0, menus: totals?.menus || 0, body: totals?.body || 0 },
-      users: users.map((u) => ({
+      totals: {
+        users: users.length,
+        active_7d: active?.n || 0,
+        visitors_7d: usage?.n || 0,
+        minutes_7d: Math.round(Number(usage?.s || 0) / 60),
+        entries: totals?.entries || 0,
+        menus: totals?.menus || 0,
+        body: totals?.body || 0,
+      },
+      users: users.map(({ last_ping: lastPing, ...u }) => ({
         ...u,
+        active_seconds: Number(u.active_seconds || 0),
+        last_seen_at: lastPing ? new Date(Number(lastPing)).toISOString() : null,
         created_at: isoTime(u.created_at),
         age: ageFrom(u.birth_date),
         is_admin: isAdminUser(u),
@@ -900,13 +956,31 @@ export function createApp({ app = express(), db: dbSource, ai, loginRequired = t
   app.get('/api/admin/users/:id', requireAdmin, async (req, res) => {
     const user = await adminTarget(req);
     const today = isDate(req.query.today) ? req.query.today : todayLocal();
-    const [profile, targets, body, foods, analytics] = await Promise.all([
+    const [profile, targets, body, foods, analytics, activityRows, logins, sessions] = await Promise.all([
       getProfile(db, user.id),
       targetsFor(user.id),
       db.all('SELECT * FROM body_metrics WHERE user_id = ? ORDER BY date DESC LIMIT 365', user.id),
       loadUserFoods(user.id),
       buildAnalytics(db, user.id, { days: 30, end: today }),
+      db.all('SELECT date, seconds, last_ping FROM activity WHERE user_id = ? ORDER BY date DESC', user.id),
+      db.all('SELECT kind, device, user_agent, created_at FROM logins WHERE user_id = ? ORDER BY id DESC LIMIT 50', user.id),
+      db.all('SELECT device, created_at, last_seen_at, expires_at FROM sessions WHERE user_id = ? AND expires_at > ? ORDER BY last_seen_at DESC', user.id, Date.now()),
     ]);
+    const secondsSince = (from) => activityRows.filter((r) => r.date >= from).reduce((t, r) => t + Number(r.seconds), 0);
+    const byDay = new Map(activityRows.map((r) => [r.date, Number(r.seconds)]));
+    const lastPing = activityRows.reduce((m, r) => Math.max(m, Number(r.last_ping || 0)), 0);
+    const usage = {
+      total_seconds: activityRows.reduce((t, r) => t + Number(r.seconds), 0),
+      today_seconds: byDay.get(today) || 0,
+      week_seconds: secondsSince(addDays(today, -6)),
+      month_seconds: secondsSince(addDays(today, -29)),
+      active_days: activityRows.length,
+      last_seen_at: lastPing ? new Date(lastPing).toISOString() : null,
+      daily: Array.from({ length: 14 }, (_, i) => {
+        const date = addDays(today, i - 13);
+        return { date, seconds: byDay.get(date) || 0 };
+      }),
+    };
     res.json({
       user,
       profile: { ...profile, updated_at: isoTime(profile.updated_at) },
@@ -914,6 +988,13 @@ export function createApp({ app = express(), db: dbSource, ai, loginRequired = t
       body: body.map((r) => ({ ...bodyOut(r, profile), created_at: isoTime(r.created_at) })),
       menus: foods.menus,
       custom_foods: foods.custom,
+      usage,
+      logins: logins.map((l) => ({ ...l, created_at: isoTime(l.created_at) })),
+      sessions: sessions.map((x) => ({
+        device: x.device,
+        created_at: isoTime(x.created_at),
+        last_seen_at: x.last_seen_at ? new Date(Number(x.last_seen_at)).toISOString() : null,
+      })),
       analytics: {
         range: analytics.range,
         averages: analytics.averages,

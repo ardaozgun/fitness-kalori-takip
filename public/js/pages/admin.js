@@ -4,7 +4,7 @@
 import { api } from '../api.js';
 import {
   h, mount, MEALS, todayStr, addDays, fmt0, fmt1, fmtShortDate, fmtFullDate, relativeDay, stat, alertBox, loading,
-  memberNo, errorToast, progressBar,
+  memberNo, errorToast, progressBar, formatPhone, fmtDuration,
 } from '../ui.js';
 
 const GOALS = { lose: 'Kilo vermek', maintain: 'Kiloyu korumak', gain: 'Kilo almak' };
@@ -14,6 +14,23 @@ const INSIGHT_ICON = { good: '✅', warn: '⚠️', info: '💡' };
 const SOURCE_ICON = { photo: '📷', ai_text: '🤖', manual: '' };
 const dateTime = new Intl.DateTimeFormat('tr-TR', { day: 'numeric', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit' });
 const fmtDateTime = (iso) => (iso ? dateTime.format(new Date(iso)) : '—');
+const KIND = { register: 'Kayıt', login: 'Giriş', password: 'Şifre değişikliği' };
+/** Uzun metinler (e-posta, telefon) için küçük yazılı kutu */
+function textStat(label, value) {
+  const el = stat(label, value);
+  el.classList.add('stat-text');
+  return el;
+}
+/** "3 dk önce", "2 sa önce", yoksa tarih */
+function ago(iso) {
+  if (!iso) return '—';
+  const diff = (Date.now() - new Date(iso).getTime()) / 1000;
+  if (diff < 90) return 'Şu an çevrimiçi';
+  if (diff < 3600) return `${Math.round(diff / 60)} dk önce`;
+  if (diff < 86400) return `${Math.round(diff / 3600)} sa önce`;
+  if (diff < 7 * 86400) return `${Math.round(diff / 86400)} gün önce`;
+  return fmtDateTime(iso);
+}
 const weekdayShort = new Intl.DateTimeFormat('tr-TR', { weekday: 'short', timeZone: 'UTC' });
 
 export async function render(root, ctx) {
@@ -32,7 +49,7 @@ async function renderList(root, ctx) {
   mount(root, loading('Üyeler yükleniyor…'));
   const data = await api(`/admin/users?today=${todayStr()}`);
   const t = data.totals;
-  const search = h('input', { type: 'search', placeholder: 'Ad, e-posta ya da numara ile ara…', autocomplete: 'off', 'aria-label': 'Üye ara' });
+  const search = h('input', { type: 'search', placeholder: 'Ad, e-posta, telefon ya da üye no ile ara…', autocomplete: 'off', 'aria-label': 'Üye ara' });
   const tbody = h('tbody');
 
   function draw() {
@@ -40,6 +57,7 @@ async function renderList(root, ctx) {
     const rows = data.users.filter((u) => !q
       || u.name.toLocaleLowerCase('tr').includes(q)
       || u.email.toLowerCase().includes(q)
+      || (u.phone || '').includes(q.replace(/\D/g, '') || '¤')
       || String(u.member_no).padStart(3, '0').includes(q));
     tbody.replaceChildren(...(rows.length ? rows.map((u) => h('tr', {
       class: 'clickable', tabindex: '0',
@@ -48,16 +66,19 @@ async function renderList(root, ctx) {
     },
     h('td', { class: 'num' }, h('b', {}, memberNo(u.member_no))),
     h('td', {}, u.local ? 'Girişsiz mod kullanıcısı' : u.name, u.is_admin ? h('span', { class: 'badge info', style: { marginLeft: '6px' } }, 'Yönetici') : null),
+    h('td', { class: 'num' }, formatPhone(u.phone) || '—'),
     h('td', {}, u.local ? '—' : u.email),
+    h('td', {}, ago(u.last_seen_at)),
+    h('td', { class: 'num' }, u.active_seconds ? fmtDuration(u.active_seconds) : '—'),
+    h('td', {}, u.last_device || '—'),
     h('td', {}, fmtDateTime(u.created_at)),
     h('td', {}, u.last_entry_date ? relativeDay(u.last_entry_date) : '—'),
     h('td', { class: 'num' }, fmt0(u.logged_days)),
-    h('td', { class: 'num' }, fmt0(u.entry_count)),
     h('td', { class: 'num' }, u.last_weight_kg ? `${fmt1(u.last_weight_kg)} kg` : '—'),
     h('td', {}, [GENDERS[u.gender], u.age ? `${u.age} yaş` : null, u.height_cm ? `${fmt0(u.height_cm)} cm` : null].filter(Boolean).join(' · ') || '—'),
     h('td', {}, GOALS[u.goal] || '—', u.target_weight_kg ? ` (${fmt1(u.target_weight_kg)} kg)` : ''),
     h('td', {}, h('span', { class: 'link' }, 'Görüntüle →'))))
-      : [h('tr', {}, h('td', { colspan: '11', class: 'muted' }, 'Eşleşen üye yok.'))]));
+      : [h('tr', {}, h('td', { colspan: '14', class: 'muted' }, 'Eşleşen üye yok.'))]));
   }
   search.addEventListener('input', draw);
   draw();
@@ -69,7 +90,8 @@ async function renderList(root, ctx) {
       h('div', { class: 'card' },
         h('div', { class: 'stat-tiles' },
           stat('Toplam üye', fmt0(t.users)),
-          stat('Son 7 günde aktif', fmt0(t.active_7d), null, 'Yemek kaydı giren üye'),
+          stat('Son 7 günde giren', fmt0(t.visitors_7d), null, `Toplam ${fmtDuration(t.minutes_7d * 60)} kullanım`),
+          stat('Son 7 günde kayıt giren', fmt0(t.active_7d), null, 'Yemek kaydı giren üye'),
           stat('Toplam yemek kaydı', fmt0(t.entries)),
           stat('Kayıtlı menü', fmt0(t.menus)),
           stat('Vücut ölçümü', fmt0(t.body)))),
@@ -79,7 +101,7 @@ async function renderList(root, ctx) {
         h('div', { class: 'table-wrap', style: { marginTop: '12px' } },
           h('table', { class: 'admin-table' },
             h('thead', {}, h('tr', {},
-              ...['No', 'Ad', 'E-posta', 'Kayıt tarihi', 'Son kayıt', 'Kayıtlı gün', 'Yemek kaydı', 'Son kilo', 'Bilgiler', 'Hedef', ''].map((x) => h('th', {}, x)))),
+              ...['No', 'Ad', 'Telefon', 'E-posta', 'Son görülme', 'Toplam süre', 'Son cihaz', 'Kayıt tarihi', 'Son yemek kaydı', 'Kayıtlı gün', 'Son kilo', 'Bilgiler', 'Hedef', ''].map((x) => h('th', {}, x)))),
             tbody)))));
   setTimeout(() => search.focus(), 0);
   return undefined;
@@ -97,7 +119,39 @@ async function renderMember(root, ctx, id) {
     mount(root, h('a', { href: '#/yonetim' }, '← Tüm üyeler'), alertBox('danger', '⚠️', err.message));
     return undefined;
   }
-  const { user, profile: p, targets: t, body, menus, custom_foods: customFoods, analytics: a } = data;
+  const { user, profile: p, targets: t, body, menus, custom_foods: customFoods, analytics: a, usage, logins, sessions } = data;
+
+  /* ── hesap ve kullanım ── */
+  const maxDay = Math.max(60, ...usage.daily.map((d) => d.seconds));
+  const usageCard = h('div', { class: 'card' },
+    h('div', { class: 'card-head' }, h('h2', {}, 'Hesap ve kullanım'), h('span', { class: 'sub' }, `Son görülme: ${ago(usage.last_seen_at)}`)),
+    h('div', { class: 'stat-tiles' },
+      textStat('Telefon', formatPhone(user.phone) || '—'),
+      textStat('E-posta', user.local ? '—' : user.email),
+      stat('Bugün', fmtDuration(usage.today_seconds)),
+      stat('Son 7 gün', fmtDuration(usage.week_seconds)),
+      stat('Son 30 gün', fmtDuration(usage.month_seconds)),
+      stat('Toplam süre', fmtDuration(usage.total_seconds), null, `${usage.active_days} farklı günde`),
+      stat('Giriş sayısı', fmt0(logins.length), null, logins.length >= 50 ? 'Son 50 gösteriliyor' : null)),
+    h('div', { class: 'small muted', style: { margin: '16px 0 6px' } }, 'Son 14 gün, günlük kullanım (dakika)'),
+    h('div', { class: 'mini-bars', role: 'img', 'aria-label': 'Son 14 günün günlük kullanım süreleri' }, usage.daily.map((d) => h('div', {
+      class: 'mini-bar', title: `${fmtFullDate(d.date)}: ${fmtDuration(d.seconds)}`,
+    },
+    h('span', { class: 'v num' }, d.seconds ? Math.round(d.seconds / 60) : ''),
+    h('i', { style: { height: `${Math.max(2, (d.seconds / maxDay) * 64)}px` } }),
+    h('span', { class: 'd' }, fmtShortDate(d.date).split(' ')[0])))),
+    h('div', { class: 'grid grid-2', style: { marginTop: '16px' } },
+      h('div', {},
+        h('h3', { style: { marginBottom: '8px' } }, `Açık oturumlar (${sessions.length})`),
+        sessions.length ? h('div', { class: 'split-list' }, sessions.map((x) => h('div', { class: 'item' },
+          h('span', { class: 'label' }, x.device || 'Bilinmeyen cihaz'),
+          h('span', { class: 'small muted' }, ago(x.last_seen_at))))) : h('p', { class: 'small muted' }, 'Açık oturum yok.')),
+      h('div', {},
+        h('h3', { style: { marginBottom: '8px' } }, 'Giriş geçmişi'),
+        logins.length ? h('div', { class: 'table-wrap' }, h('table', {},
+          h('thead', {}, h('tr', {}, h('th', {}, 'Tarih'), h('th', {}, 'İşlem'), h('th', {}, 'Cihaz'))),
+          h('tbody', {}, logins.map((l) => h('tr', { title: l.user_agent || '' },
+            h('td', {}, fmtDateTime(l.created_at)), h('td', {}, KIND[l.kind] || l.kind), h('td', {}, l.device || '—')))))) : h('p', { class: 'small muted' }, 'Kayıt yok.'))));
 
   /* ── profil ── */
   const profileCard = h('div', { class: 'card' },
@@ -213,9 +267,9 @@ async function renderMember(root, ctx, id) {
       h('div', {},
         h('h1', {}, `${memberNo(user.member_no)} · ${user.local ? 'Girişsiz mod kullanıcısı' : user.name}`,
           user.is_admin ? h('span', { class: 'badge info', style: { marginLeft: '8px', verticalAlign: 'middle' } }, 'Yönetici') : null),
-        h('p', { class: 'muted' }, user.local ? 'Giriş kapalıyken kullanılan ortak hesap' : user.email, ` · Kayıt: ${fmtDateTime(user.created_at)}`)),
+        h('p', { class: 'muted' }, user.local ? 'Giriş kapalıyken kullanılan ortak hesap' : [user.email, formatPhone(user.phone)].filter(Boolean).join(' · '), ` · Kayıt: ${fmtDateTime(user.created_at)}`)),
       h('span', { class: 'badge' }, '👁️ Salt okunur')),
-    h('div', { class: 'stack' }, profileCard, summaryCard, dayCard, bodyCard, menusCard));
+    h('div', { class: 'stack' }, usageCard, profileCard, summaryCard, dayCard, bodyCard, menusCard));
   drawDay();
   return undefined;
 }

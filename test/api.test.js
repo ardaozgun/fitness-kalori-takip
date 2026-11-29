@@ -51,7 +51,7 @@ before(async () => {
     const { default: pg } = await import('pg');
     const c = new pg.Client({ connectionString: PG_URL });
     await c.connect();
-    await c.query('DROP TABLE IF EXISTS counters, saved_menus, body_metrics, custom_foods, entries, meal_photos, profiles, sessions, users CASCADE');
+    await c.query('DROP TABLE IF EXISTS activity, logins, counters, saved_menus, body_metrics, custom_foods, entries, meal_photos, profiles, sessions, users CASCADE');
     await c.end();
   }
   const listen = (app) => new Promise((resolve) => {
@@ -95,11 +95,11 @@ const today = new Date().toISOString().slice(0, 10);
 test('kayıt, giriş, çıkış ve yetkisiz erişim', async () => {
   const api = client();
   assert.equal((await api('/entries')).status, 401);
-  const reg = await api('/auth/register', { method: 'POST', body: { name: 'Ali', email: 'Ali@Test.com', password: '123456' } });
+  const reg = await api('/auth/register', { method: 'POST', body: { name: 'Ali', email: 'Ali@Test.com', password: '123456', phone: '0532 111 22 33' } });
   assert.equal(reg.status, 201);
   assert.match(reg.headers.get('set-cookie'), /HttpOnly/i);
   assert.equal(reg.data.user.email, 'ali@test.com');
-  assert.equal((await api('/auth/register', { method: 'POST', body: { name: 'Ali', email: 'ali@test.com', password: '123456' } })).status, 409);
+  assert.equal((await api('/auth/register', { method: 'POST', body: { name: 'Ali', email: 'ali@test.com', password: '123456', phone: '0532 111 22 33' } })).status, 409);
   assert.equal((await api('/auth/me')).data.user.name, 'Ali');
   assert.equal((await api('/auth/logout', { method: 'POST' })).status, 200);
   assert.equal((await api('/auth/me')).data.user, null);
@@ -111,7 +111,7 @@ test('kayıt, giriş, çıkış ve yetkisiz erişim', async () => {
 test('kısa şifre ve geçersiz e-posta reddedilir', async () => {
   const api = client();
   assert.equal((await api('/auth/register', { method: 'POST', body: { name: 'Ay', email: 'x@y.co', password: '123' } })).status, 400);
-  assert.equal((await api('/auth/register', { method: 'POST', body: { name: 'Ay', email: 'gecersiz', password: '123456' } })).status, 400);
+  assert.equal((await api('/auth/register', { method: 'POST', body: { name: 'Ay', email: 'gecersiz', password: '123456', phone: '0532 111 22 33' } })).status, 400);
 });
 
 test('JSON olmayan gövde reddedilir (CSRF önlemi)', async () => {
@@ -121,7 +121,7 @@ test('JSON olmayan gövde reddedilir (CSRF önlemi)', async () => {
 
 test('kayıt ekleme: besin değerleri sunucuda hesaplanır', async () => {
   const api = client();
-  await api('/auth/register', { method: 'POST', body: { name: 'Veli', email: 'veli@test.com', password: '123456' } });
+  await api('/auth/register', { method: 'POST', body: { name: 'Veli', email: 'veli@test.com', password: '123456', phone: '0532 111 22 33' } });
   const res = await api('/entries', {
     method: 'POST',
     body: {
@@ -152,8 +152,8 @@ test('kayıt ekleme: besin değerleri sunucuda hesaplanır', async () => {
 test('kullanıcılar birbirinin verisini göremez ve değiştiremez', async () => {
   const a = client();
   const b = client();
-  await a('/auth/register', { method: 'POST', body: { name: 'Ayşe', email: 'ayse@test.com', password: '123456' } });
-  await b('/auth/register', { method: 'POST', body: { name: 'Burak', email: 'burak@test.com', password: '123456' } });
+  await a('/auth/register', { method: 'POST', body: { name: 'Ayşe', email: 'ayse@test.com', password: '123456', phone: '0532 111 22 33' } });
+  await b('/auth/register', { method: 'POST', body: { name: 'Burak', email: 'burak@test.com', password: '123456', phone: '0532 111 22 33' } });
 
   const created = await a('/entries', { method: 'POST', body: { date: today, meal: 'lunch', items: [{ food_key: 'lahmacun', grams: 130 }] } });
   const entryId = created.data.entries[0].id;
@@ -179,7 +179,7 @@ test('kullanıcılar birbirinin verisini göremez ve değiştiremez', async () =
 
 test('profil → hedefler, vücut ölçümü güncelleme, analiz', async () => {
   const api = client();
-  await api('/auth/register', { method: 'POST', body: { name: 'Can', email: 'can@test.com', password: '123456' } });
+  await api('/auth/register', { method: 'POST', body: { name: 'Can', email: 'can@test.com', password: '123456', phone: '0532 111 22 33' } });
   const prof = await api('/profile', {
     method: 'PUT',
     body: { gender: 'male', birth_date: '1995-06-01', height_cm: 180, activity_level: 'moderate', goal: 'lose', target_weight_kg: 78, weekly_rate_kg: 0.5 },
@@ -217,7 +217,7 @@ test('profil → hedefler, vücut ölçümü güncelleme, analiz', async () => {
 
 test('metin ayrıştırma: yazım düzeltme ve yapay zeka yedeği', async () => {
   const api = client();
-  await api('/auth/register', { method: 'POST', body: { name: 'Deniz', email: 'deniz@test.com', password: '123456' } });
+  await api('/auth/register', { method: 'POST', body: { name: 'Deniz', email: 'deniz@test.com', password: '123456', phone: '0532 111 22 33' } });
   const res = await api('/foods/parse', { method: 'POST', body: { text: 'kahvaltıda 2 dilim rkmek ve zzqq' } });
   assert.equal(res.status, 200);
   assert.equal(res.data.meal, 'breakfast');
@@ -232,7 +232,7 @@ test('metin ayrıştırma: yazım düzeltme ve yapay zeka yedeği', async () => 
 
 test('fotoğraf analizi: veritabanı eşleşmesi ve değer sınırlama', async () => {
   const api = client();
-  await api('/auth/register', { method: 'POST', body: { name: 'Ece', email: 'ece@test.com', password: '123456' } });
+  await api('/auth/register', { method: 'POST', body: { name: 'Ece', email: 'ece@test.com', password: '123456', phone: '0532 111 22 33' } });
   assert.equal((await api('/ai/photo', { method: 'POST', body: { image: 'data:text/plain;base64,aGVsbG8=' } })).status, 400);
   const image = `data:image/jpeg;base64,${Buffer.from('fake-jpeg').toString('base64')}`;
   const res = await api('/ai/photo', { method: 'POST', body: { image, note: 'yarısını yedim' } });
@@ -263,7 +263,7 @@ test('API anahtarı yoksa fotoğraf analizi kapalıdır ama yerel ayrıştırma 
   const api = client(() => disabledBase);
   const me = await api('/auth/me');
   assert.equal(me.data.ai_enabled, false);
-  await api('/auth/register', { method: 'POST', body: { name: 'Fırat', email: 'firat@test.com', password: '123456' } });
+  await api('/auth/register', { method: 'POST', body: { name: 'Fırat', email: 'firat@test.com', password: '123456', phone: '0532 111 22 33' } });
   const image = `data:image/png;base64,${Buffer.from('x').toString('base64')}`;
   assert.equal((await api('/ai/photo', { method: 'POST', body: { image } })).status, 503);
   const parsed = await api('/foods/parse', { method: 'POST', body: { text: '1 kase yogrt' } });
@@ -274,7 +274,7 @@ test('API anahtarı yoksa fotoğraf analizi kapalıdır ama yerel ayrıştırma 
 
 test('gün şeridi: son günlerin toplam kalorisi', async () => {
   const api = client();
-  await api('/auth/register', { method: 'POST', body: { name: 'Hale', email: 'hale@test.com', password: '123456' } });
+  await api('/auth/register', { method: 'POST', body: { name: 'Hale', email: 'hale@test.com', password: '123456', phone: '0532 111 22 33' } });
   const d = (n) => { const x = new Date(`${today}T00:00:00Z`); x.setUTCDate(x.getUTCDate() + n); return x.toISOString().slice(0, 10); };
   await api('/entries', { method: 'POST', body: { date: d(-2), meal: 'breakfast', items: [{ food_key: 'ekmek', grams: 100 }] } });
   await api('/entries', { method: 'POST', body: { date: d(-2), meal: 'snack', items: [{ food_key: 'elma', grams: 100 }] } });
@@ -293,8 +293,8 @@ test('gün şeridi: son günlerin toplam kalorisi', async () => {
 test('kayıtlı menüler: oluştur, ekle, ara, güncelle, sil ve kullanıcıya özel', async () => {
   const api = client();
   const other = client();
-  await api('/auth/register', { method: 'POST', body: { name: 'Irmak', email: 'irmak@test.com', password: '123456' } });
-  await other('/auth/register', { method: 'POST', body: { name: 'Jale', email: 'jale@test.com', password: '123456' } });
+  await api('/auth/register', { method: 'POST', body: { name: 'Irmak', email: 'irmak@test.com', password: '123456', phone: '0532 111 22 33' } });
+  await other('/auth/register', { method: 'POST', body: { name: 'Jale', email: 'jale@test.com', password: '123456', phone: '0532 111 22 33' } });
 
   // 50 g yulaf + 200 g süt + 1 muz (120 g) + tahmini bir malzeme
   const body = {
@@ -358,7 +358,7 @@ test('kayıtlı menüler: oluştur, ekle, ara, güncelle, sil ve kullanıcıya �
 
 test('hesap silme tüm veriyi kaldırır', async () => {
   const api = client();
-  await api('/auth/register', { method: 'POST', body: { name: 'Gül', email: 'gul@test.com', password: '123456' } });
+  await api('/auth/register', { method: 'POST', body: { name: 'Gül', email: 'gul@test.com', password: '123456', phone: '0532 111 22 33' } });
   await api('/entries', { method: 'POST', body: { date: today, meal: 'snack', items: [{ food_key: 'elma', grams: 170 }] } });
   assert.equal((await api('/auth/account', { method: 'DELETE', body: { password: 'yanlis1' } })).status, 400);
   assert.equal((await api('/auth/account', { method: 'DELETE', body: { password: '123456' } })).status, 200);
@@ -426,7 +426,7 @@ test('giriş açılınca girişsiz moddaki veriler ilk açılan hesaba aktarıl�
   const root = () => `http://127.0.0.1:${secured.address().port}`;
   try {
     const first = client(root);
-    const reg = await first('/auth/register', { method: 'POST', body: { name: 'Kaan', email: 'kaan@test.com', password: '123456' } });
+    const reg = await first('/auth/register', { method: 'POST', body: { name: 'Kaan', email: 'kaan@test.com', password: '123456', phone: '0532 111 22 33' } });
     assert.equal(reg.status, 201);
     assert.equal(reg.data.claimed_local_data, true);
     const mine = (await first(`/entries?date=${today}`)).data.entries;
@@ -436,7 +436,7 @@ test('giriş açılınca girişsiz moddaki veriler ilk açılan hesaba aktarıl�
     assert.equal((await phone('/auth/login', { method: 'POST', body: { email: 'kaan@test.com', password: '123456' } })).status, 200);
     assert.deepEqual((await phone(`/entries?date=${today}`)).data.entries.map((e) => e.id), mine.map((e) => e.id));
     const second = client(root);
-    const reg2 = await second('/auth/register', { method: 'POST', body: { name: 'Lale', email: 'lale@test.com', password: '123456' } });
+    const reg2 = await second('/auth/register', { method: 'POST', body: { name: 'Lale', email: 'lale@test.com', password: '123456', phone: '0532 111 22 33' } });
     assert.equal(reg2.data.claimed_local_data, undefined);
     assert.equal((await second(`/entries?date=${today}`)).data.entries.length, 0);
   } finally {
@@ -457,17 +457,17 @@ test('üye numaraları ve yönetici (#001) yetkisi', async () => {
     const admin = client(root);
     const ayse = client(root);
     const can = client(root);
-    const r1 = await admin('/auth/register', { method: 'POST', body: { name: 'Site Sahibi', email: 'sahip@test.com', password: '123456' } });
-    const r2 = await ayse('/auth/register', { method: 'POST', body: { name: 'Ayşe', email: 'ayse2@test.com', password: '123456' } });
+    const r1 = await admin('/auth/register', { method: 'POST', body: { name: 'Site Sahibi', email: 'sahip@test.com', password: '123456', phone: '0532 111 22 33' } });
+    const r2 = await ayse('/auth/register', { method: 'POST', body: { name: 'Ayşe', email: 'ayse2@test.com', password: '123456', phone: '0532 111 22 33' } });
     assert.equal(r1.data.user.member_no, 1);
     assert.equal(r2.data.user.member_no, 2);
     assert.equal((await admin('/auth/me')).data.user.is_admin, true);
     assert.equal((await ayse('/auth/me')).data.user.is_admin, false);
 
     // silinen üyenin numarası tekrar kullanılmaz
-    await can('/auth/register', { method: 'POST', body: { name: 'Can', email: 'can2@test.com', password: '123456' } });
+    await can('/auth/register', { method: 'POST', body: { name: 'Can', email: 'can2@test.com', password: '123456', phone: '0532 111 22 33' } });
     await can('/auth/account', { method: 'DELETE', body: { password: '123456' } });
-    const r4 = await client(root)('/auth/register', { method: 'POST', body: { name: 'Deniz', email: 'deniz2@test.com', password: '123456' } });
+    const r4 = await client(root)('/auth/register', { method: 'POST', body: { name: 'Deniz', email: 'deniz2@test.com', password: '123456', phone: '0532 111 22 33' } });
     assert.equal(r4.data.user.member_no, 4);
 
     // Ayşe veri girer; yönetici görür, Ayşe yönetim uçlarına giremez
@@ -519,8 +519,8 @@ test('ADMIN_EMAILS ile yönetici belirlenebilir; girişsiz modda yönetici yoktu
   try {
     const first = client(root);
     const boss = client(root);
-    await first('/auth/register', { method: 'POST', body: { name: 'İlk', email: 'ilk@test.com', password: '123456' } });
-    await boss('/auth/register', { method: 'POST', body: { name: 'Patron', email: 'patron@test.com', password: '123456' } });
+    await first('/auth/register', { method: 'POST', body: { name: 'İlk', email: 'ilk@test.com', password: '123456', phone: '0532 111 22 33' } });
+    await boss('/auth/register', { method: 'POST', body: { name: 'Patron', email: 'patron@test.com', password: '123456', phone: '0532 111 22 33' } });
     assert.equal((await first('/admin/users')).status, 403);
     assert.equal((await boss('/admin/users')).status, 200);
   } finally {
@@ -534,6 +534,77 @@ test('ADMIN_EMAILS ile yönetici belirlenebilir; girişsiz modda yönetici yoktu
   } finally {
     open.close();
   }
+});
+
+test('telefon numarası: kayıtta zorunlu, biçimlenir, profilden güncellenir', async () => {
+  const api = client();
+  const base = { name: 'Mert', email: 'mert@test.com', password: '123456' };
+  assert.equal((await api('/auth/register', { method: 'POST', body: base })).status, 400);
+  assert.equal((await api('/auth/register', { method: 'POST', body: { ...base, phone: '12ab' } })).status, 400);
+  assert.equal((await api('/auth/register', { method: 'POST', body: { ...base, phone: '0532 12' } })).status, 400);
+  assert.equal((await api('/auth/register', { method: 'POST', body: { ...base, phone: '0 (532) 123-45-67' } })).status, 201);
+  assert.equal((await api('/profile')).data.user.phone, '+905321234567');
+  await api('/profile', { method: 'PUT', body: { phone: '+49 151 23456789' } });
+  assert.equal((await api('/profile')).data.user.phone, '+4915123456789');
+});
+
+test('cihaz, giriş geçmişi ve uygulamada geçirilen süre yöneticiye görünür', async () => {
+  const db = await freshDb();
+  if (PG_URL) {
+    await db.run('DELETE FROM users');
+    await db.run('UPDATE counters SET value = 0');
+  }
+  let now = 1_800_000_000_000;
+  const app = createApp({ db, ai: createAI({ client: fakeClient, foods: FOODS }), clock: () => now });
+  const s = await new Promise((resolve) => { const x = app.listen(0, '127.0.0.1', () => resolve(x)); });
+  const root = () => `http://127.0.0.1:${s.address().port}`;
+  const IPHONE = 'Mozilla/5.0 (iPhone; CPU iPhone OS 18_1 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.1 Mobile/15E148 Safari/604.1';
+  const WIN = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36';
+  try {
+    const admin = client(root);
+    await admin('/auth/register', { method: 'POST', body: { name: 'Yönetici', email: 'yon@test.com', password: '123456', phone: '05320000001' } });
+    const nil = client(root);
+    await nil('/auth/register', { method: 'POST', body: { name: 'Nil', email: 'nil@test.com', password: '123456', phone: '05551234567' }, headers: { 'User-Agent': IPHONE } });
+    const pc = client(root);
+    await pc('/auth/login', { method: 'POST', body: { email: 'nil@test.com', password: '123456', device_hint: { platformVersion: '15.0.0' } }, headers: { 'User-Agent': WIN } });
+
+    // 3 dakika aktif: ilk sinyal + iki dakika sonra iki sinyal; araya giren hızlı sinyal sayılmaz
+    await nil('/activity/ping', { method: 'POST', body: { date: today } });
+    now += 10_000;
+    await pc('/activity/ping', { method: 'POST', body: { date: today } }); // ikinci sekme/cihaz, 10 sn sonra: sayılmaz
+    now += 60_000;
+    await nil('/activity/ping', { method: 'POST', body: { date: today } });
+    now += 60_000;
+    await pc('/activity/ping', { method: 'POST', body: { date: today } });
+
+    const list = await admin(`/admin/users?today=${today}`);
+    const row = list.data.users.find((u) => u.email === 'nil@test.com');
+    assert.equal(row.phone, '+905551234567');
+    assert.equal(row.active_seconds, 180);
+    assert.equal(row.login_count, 2);
+    assert.equal(row.last_device, '💻 Windows 11 · Chrome');
+    assert.equal(row.last_seen_at, new Date(now).toISOString());
+    assert.equal(list.data.totals.minutes_7d, 3);
+
+    const detail = await admin(`/admin/users/${row.id}?today=${today}`);
+    assert.equal(detail.data.user.phone, '+905551234567');
+    assert.equal(detail.data.usage.today_seconds, 180);
+    assert.equal(detail.data.usage.daily.at(-1).seconds, 180);
+    assert.deepEqual(detail.data.logins.map((l) => [l.kind, l.device]), [['login', '💻 Windows 11 · Chrome'], ['register', '📱 iPhone · iOS 18.1 · Safari']]);
+    assert.equal(detail.data.sessions.length, 2);
+    // sıradan üye bu bilgileri göremez
+    assert.equal((await nil(`/admin/users/${row.id}`)).status, 403);
+  } finally {
+    s.close();
+  }
+});
+
+test('cihaz etiketi tanıma', async () => {
+  const { describeDevice } = await import('../src/device.js');
+  assert.equal(describeDevice('Mozilla/5.0 (Linux; Android 14; SM-S918B) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Mobile Safari/537.36').label, '📱 Samsung SM-S918B · Android 14 · Chrome');
+  assert.equal(describeDevice('Mozilla/5.0 (Linux; Android 10; K) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0 Mobile Safari/537.36', { model: 'ELE-L29', platformVersion: '12' }).label, '📱 Huawei ELE-L29 · Android 12 · Chrome');
+  assert.equal(describeDevice('Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.0 Safari/605.1.15').label, '💻 macOS · Safari');
+  assert.equal(describeDevice('').label, '❔ Bilinmeyen cihaz');
 });
 
 test('Turso adresi verilince uzak bağlantı seçilir', () => {

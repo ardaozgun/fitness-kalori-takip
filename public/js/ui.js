@@ -205,6 +205,21 @@ export function stat(label, value, unit, note, noteClass) {
     note ? h('div', { class: `note ${noteClass || ''}` }, note) : null);
 }
 
+/** "+905321234567" → "+90 532 123 45 67" */
+export function formatPhone(p) {
+  if (!p) return '';
+  const m = /^\+90(\d{3})(\d{3})(\d{2})(\d{2})$/.exec(p);
+  return m ? `+90 ${m[1]} ${m[2]} ${m[3]} ${m[4]}` : p;
+}
+
+/** "185" saniye → "3 dk", "4000" → "1 sa 7 dk" */
+export function fmtDuration(seconds) {
+  const min = Math.round((Number(seconds) || 0) / 60);
+  if (min < 60) return `${min} dk`;
+  const hrs = Math.floor(min / 60);
+  return `${hrs} sa${min % 60 ? ` ${min % 60} dk` : ''}`;
+}
+
 /** Üye numarası: 1 → "#001" */
 export function memberNo(n) {
   return n ? `#${String(n).padStart(3, '0')}` : '';

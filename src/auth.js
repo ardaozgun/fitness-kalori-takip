@@ -1,4 +1,5 @@
 import crypto from 'node:crypto';
+import { describeDevice } from './device.js';
 
 const SESSION_COOKIE = 'kt_session';
 const SESSION_TTL_MS = 30 * 24 * 60 * 60 * 1000; // 30 gün
@@ -41,12 +42,22 @@ function cookieOptions(req) {
   return { httpOnly: true, sameSite: 'lax', secure, path: '/', maxAge: SESSION_TTL_MS };
 }
 
-export async function createSession(db, req, res, userId) {
+/**
+ * Oturum açar; hangi cihazdan girildiğini oturuma ve giriş geçmişine yazar.
+ * @param {'register'|'login'|'password'} kind
+ */
+export async function createSession(db, req, res, userId, kind = 'login') {
   const token = crypto.randomBytes(32).toString('base64url');
+  const ua = String(req.headers['user-agent'] || '').slice(0, 400);
+  const hint = req.body?.device_hint && typeof req.body.device_hint === 'object' ? req.body.device_hint : {};
+  const device = describeDevice(ua, hint).label;
+  const now = Date.now();
   await db.batch([
-    ['INSERT INTO sessions (token_hash, user_id, expires_at) VALUES (?, ?, ?)', sha256(token), userId, Date.now() + SESSION_TTL_MS],
+    ['INSERT INTO sessions (token_hash, user_id, expires_at, device, user_agent, last_seen_at) VALUES (?, ?, ?, ?, ?, ?)',
+      sha256(token), userId, now + SESSION_TTL_MS, device, ua, now],
+    ['INSERT INTO logins (user_id, kind, device, user_agent) VALUES (?, ?, ?, ?)', userId, kind, device, ua],
     // süresi dolmuş oturumları ara ara temizle
-    ['DELETE FROM sessions WHERE expires_at < ?', Date.now()],
+    ['DELETE FROM sessions WHERE expires_at < ?', now],
   ]);
   res.cookie(SESSION_COOKIE, token, cookieOptions(req));
 }
@@ -69,6 +80,7 @@ export function sessionMiddleware(getDb) {
         WHERE s.token_hash = ?`, sha256(token));
       if (row && row.expires_at > Date.now()) {
         req.user = { id: row.id, email: row.email, name: row.name, member_no: row.member_no };
+        req.sessionTokenHash = sha256(token);
       }
     }
     next();

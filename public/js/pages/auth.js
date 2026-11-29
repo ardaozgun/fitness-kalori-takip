@@ -1,10 +1,21 @@
 import { api } from '../api.js';
 import { h, mount, field, errorToast, toast } from '../ui.js';
 
+/** Tarayıcının bildirdiği cihaz modeli/sürümü (Chrome/Android'de vardır; yoksa boş) */
+async function deviceHint() {
+  try {
+    const d = await navigator.userAgentData?.getHighEntropyValues?.(['model', 'platformVersion']);
+    return d ? { model: d.model || '', platform: d.platform || '', platformVersion: d.platformVersion || '', mobile: Boolean(d.mobile) } : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
 export async function render(root, ctx) {
   const isRegister = ctx.path === '/kayit';
   const name = h('input', { name: 'name', autocomplete: 'name', required: true, minlength: '2', maxlength: '60', placeholder: 'Adın' });
   const email = h('input', { name: 'email', type: 'email', autocomplete: 'email', required: true, placeholder: 'ornek@mail.com' });
+  const phone = h('input', { name: 'phone', type: 'tel', inputmode: 'tel', autocomplete: 'tel', required: true, maxlength: '20', placeholder: '05xx xxx xx xx' });
   const password = h('input', {
     name: 'password', type: 'password', required: true, minlength: '6',
     autocomplete: isRegister ? 'new-password' : 'current-password', placeholder: isRegister ? 'En az 6 karakter' : 'Şifren',
@@ -23,21 +34,23 @@ export async function render(root, ctx) {
   const form = h('form', { class: 'stack', novalidate: false },
     isRegister ? field('Ad', name) : null,
     field('E-posta', email),
+    isRegister ? field('Telefon', phone, 'Doğrulama SMS\'i gönderilmez.') : null,
     h('div', { class: 'pw-wrap' }, field('Şifre', password), showPw),
     submit,
     isRegister ? h('p', { class: 'tiny muted', style: { textAlign: 'center' } },
-      'Kayıt olarak hesap bilgilerinin ve girdiğin kayıtların (yemek, kilo, ölçüler) bu sitede saklanacağını ve site yöneticisi tarafından görülebileceğini kabul etmiş olursun.') : null);
+      'Kayıt olarak hesap bilgilerinin (ad, e-posta, telefon), girdiğin kayıtların (yemek, kilo, ölçüler), hangi cihazlardan girdiğinin ve sitede geçirdiğin sürenin saklanacağını ve site yöneticisi tarafından görülebileceğini kabul etmiş olursun.') : null);
 
   form.addEventListener('submit', async (e) => {
     e.preventDefault();
     submit.disabled = true;
     try {
+      const device_hint = await deviceHint();
       if (isRegister) {
-        const res = await api('/auth/register', { method: 'POST', body: { name: name.value, email: email.value, password: password.value } });
+        const res = await api('/auth/register', { method: 'POST', body: { name: name.value, email: email.value, phone: phone.value, password: password.value, device_hint } });
         if (res.claimed_local_data) toast('Hesabın oluşturuldu; daha önce girdiğin kayıtlar bu hesaba aktarıldı ✓');
         await ctx.afterAuth(res.claimed_local_data ? '/panel' : '/profil?kurulum=1');
       } else {
-        await api('/auth/login', { method: 'POST', body: { email: email.value, password: password.value } });
+        await api('/auth/login', { method: 'POST', body: { email: email.value, password: password.value, device_hint } });
         await ctx.afterAuth('/panel');
       }
     } catch (err) {
@@ -64,6 +77,6 @@ export async function render(root, ctx) {
         h('div', {}, '✍️', h('span', {}, '"2 dilim rkmek" yazsan bile ekmek olduğunu anlar.')),
         h('div', {}, '📊', h('span', {}, 'Kilo, yağ oranı ve kalori trendlerini detaylı analizlerle izle.')),
         h('div', {}, '📱', h('span', {}, 'Telefonda ve bilgisayarda aynı e-posta ve şifreyle gir; kayıtların ikisinde de görünür.')),
-        h('div', {}, '🔒', h('span', {}, 'Verilerini sadece sen görürsün.'))))));
+        h('div', {}, '🔒', h('span', {}, 'Verilerini diğer üyeler göremez.'))))));
   (isRegister ? name : email).focus();
 }

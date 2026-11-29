@@ -1,5 +1,5 @@
 import { api, setUnauthorizedHandler } from './api.js';
-import { h, mount, initials, loading, errorToast, memberNo } from './ui.js';
+import { h, mount, initials, loading, errorToast, memberNo, todayStr } from './ui.js';
 import { destroyCharts } from './charts.js';
 import * as authPage from './pages/auth.js';
 import * as dashboardPage from './pages/dashboard.js';
@@ -134,6 +134,7 @@ async function render() {
 export async function refreshSession() {
   const me = await api('/auth/me');
   state.user = me.user;
+  if (state.user) startActivityPing();
   state.aiEnabled = me.ai_enabled;
   state.loginRequired = me.login_required !== false;
   state.storageTemporary = Boolean(me.storage_temporary);
@@ -143,6 +144,19 @@ export async function refreshSession() {
     : state.loginRequired
       ? '⚠️ Veritabanı bağlı değil: hesaplar ve kayıtlar geçici, sunucu yeniden başlayınca silinebilir. Kalıcı olması için Vercel\'de Supabase bağlanmalı.'
       : '⚠️ Veritabanı bağlı değil: kayıtlar geçici, sunucu yeniden başlayınca silinebilir.';
+}
+
+/* ── Uygulamada geçirilen süre: sayfa görünürken dakikada bir sinyal ── */
+let pingTimer = null;
+function ping() {
+  if (!state.user || document.visibilityState !== 'visible') return;
+  api('/activity/ping', { method: 'POST', body: { date: todayStr() } }).catch(() => {});
+}
+function startActivityPing() {
+  if (pingTimer) return;
+  ping();
+  pingTimer = setInterval(ping, 60_000);
+  document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') ping(); });
 }
 
 setUnauthorizedHandler(() => {

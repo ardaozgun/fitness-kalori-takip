@@ -16,7 +16,13 @@ Kalori, makro, kilo ve vücut yağ oranı takip uygulaması. Her kullanıcı ken
   - Menünün adını yazarak da ekleyebilirsin ("1 porsiyon yulaflı kahvaltı").
 - Kayıtları düzenleyebilir, silebilir, başka bir bölüme veya güne taşıyabilirsin.
 - **Üye numarası:** her üye kayıt sırasına göre kalıcı bir numara alır (#001, #002…). Silinen üyenin numarası başkasına verilmez. Numara profilde ve sağ üstte görünür.
-- **Yönetim paneli (yalnızca yönetici):** varsayılan olarak **#001** numaralı üye yöneticidir. Yönetici tüm üyelerin listesini ve her üyenin verilerini **salt okunur** olarak görür: profil, hedefler, gün gün yedikleri ve fotoğrafları, vücut ölçümleri, menüleri ve 30 günlük özeti. Şifreler hiçbir zaman gösterilmez. Kayıt formunda kullanıcıya bu durum açıkça yazılır. Yöneticiyi e-postayla belirlemek için `ADMIN_EMAILS=ornek@mail.com` ayarlanabilir; virgülle birden fazla adres yazılabilir. Fotoğrafla eklenen öğünlerin fotoğrafı bölümde görünür.
+- **Yönetim paneli (yalnızca yönetici):** varsayılan olarak **#001** numaralı üye yöneticidir. Yönetici tüm üyelerin listesini ve her üyenin verilerini **salt okunur** olarak görür:
+  - telefon numarası (kayıtta istenir, SMS gönderilmez)
+  - hangi cihaz ve tarayıcılardan girdiği, giriş geçmişi ve açık oturumları
+  - sitede geçirdiği süre (bugün, 7 gün, 30 gün, toplam ve son 14 günün dakikaları) ve son görülme zamanı
+  - profil, hedefler, gün gün yedikleri ve fotoğrafları, vücut ölçümleri, menüleri ve 30 günlük özeti
+  
+  Süre, sayfa açık ve ekranda görünürken dakikada bir sayılır. Şifreler hiçbir zaman gösterilmez. Kayıt formunda kullanıcıya bu durum açıkça yazılır. Yöneticiyi e-postayla belirlemek için `ADMIN_EMAILS=ornek@mail.com` ayarlanabilir; virgülle birden fazla adres yazılabilir. Fotoğrafla eklenen öğünlerin fotoğrafı bölümde görünür.
 - **Vücut ölçümleri:** kilo, yağ oranı, kas kütlesi, su oranı, bel, kalça, boyun, göğüs, kol ve bacak ölçüleri. Bel, boyun ve kalça ölçülerinden **US Navy yöntemiyle yağ oranı** hesaplanır. Ayrıca VKİ, yağsız kütle, yağ kütlesi, FFMI, bel/boy oranı ve ideal kilo aralığı gösterilir.
 - **Kişisel hedefler:** BMR (Mifflin-St Jeor; yağ oranı biliniyorsa Katch-McArdle), aktiviteye göre günlük harcama (TDEE), kilo verme/alma hızına göre kalori hedefi (güvenli alt sınırla birlikte), makro, lif ve su hedefleri.
 - **Detaylı analizler (7 gün / 30 gün / 3 ay / 1 yıl):**

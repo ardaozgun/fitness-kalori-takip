@@ -1,6 +1,6 @@
 import { api } from '../api.js';
 import {
-  h, mount, field, segmented, fmt0, fmt1, toast, errorToast, confirmDialog, parseNum, stat, alertBox, todayStr, formDialog, memberNo,
+  h, mount, field, segmented, fmt0, fmt1, toast, errorToast, confirmDialog, parseNum, stat, alertBox, todayStr, formDialog, memberNo, formatPhone,
 } from '../ui.js';
 
 const MACRO_PRESETS = [
@@ -20,6 +20,7 @@ export async function render(root, ctx) {
     const t = data.targets;
 
     const name = h('input', { value: data.user.name, minlength: '2', maxlength: '60', required: true });
+    const phone = h('input', { type: 'tel', inputmode: 'tel', autocomplete: 'tel', maxlength: '20', value: formatPhone(data.user.phone), placeholder: '05xx xxx xx xx' });
     let gender = p.gender || null;
     const genderSeg = segmented([{ value: 'female', label: '♀ Kadın' }, { value: 'male', label: '♂ Erkek' }], gender, (v) => { gender = v; });
     const birth = h('input', { type: 'date', value: p.birth_date || '', max: todayStr(), min: '1900-01-01' });
@@ -58,6 +59,7 @@ export async function render(root, ctx) {
         h('div', { class: 'card-head' }, h('h2', {}, 'Kişisel bilgiler')),
         h('div', { class: 'form-grid' },
           field('Ad', name),
+          ctx.loginRequired ? field('Telefon', phone) : null,
           field('Cinsiyet', genderSeg),
           field('Doğum tarihi', birth),
           field('Boy (cm)', height),
@@ -85,6 +87,7 @@ export async function render(root, ctx) {
           method: 'PUT',
           body: {
             name: name.value,
+            ...(ctx.loginRequired ? { phone: phone.value } : {}),
             gender,
             birth_date: birth.value || null,
             height_cm: parseNum(height.value),
@@ -178,6 +181,7 @@ export async function render(root, ctx) {
         h('p', { class: 'muted' }, 'Bilgilerin kalori ve makro hedeflerini hesaplamak için kullanılır.'))),
       h('div', { class: 'stack' },
         setup ? alertBox('good', '👋', h('b', {}, 'Hoş geldin! '), 'Kişisel kalori hedefini hesaplayabilmemiz için birkaç bilgiyi doldur. Ardından ilk kilonu gireceksin.') : null,
+        ctx.loginRequired && !data.user.phone ? alertBox('info', '📞', 'Profiline telefon numaranı ekle (aşağıdaki Kişisel bilgiler bölümünde).') : null,
         targetsCard,
         form,
         foodsCard,
