@@ -87,17 +87,6 @@ async function renderList(root, ctx) {
 
   /* ── demo hesaplar ── */
   const demoCount = data.users.filter((u) => u.demo).length;
-  async function createDemos() {
-    if (!(await confirmDialog('5 demo hesap oluşturulsun mu? Her biri sıradaki üye numarasını alır, son 7 güne rastgele yemek, kilo ve kullanım verisi eklenir. Şifreleri 123456 olur.', { okText: 'Oluştur' }))) return;
-    try {
-      const res = await api('/admin/demo-users', { method: 'POST', body: { count: 5, today: todayStr() } });
-      toast(`${res.users.length} demo hesap oluşturuldu`);
-      await showCreated(res.users);
-      ctx.navigate('/yonetim');
-    } catch (err) {
-      errorToast(err);
-    }
-  }
   async function deleteDemos() {
     if (!(await confirmDialog(`${demoCount} demo hesap ve tüm verileri silinsin mi? Gerçek üyelere dokunulmaz.`, { okText: 'Sil', danger: true }))) return;
     try {
@@ -108,29 +97,13 @@ async function renderList(root, ctx) {
       errorToast(err);
     }
   }
-  function showCreated(users) {
-    return new Promise((resolve) => {
-      const dlg = h('dialog', { class: 'modal' });
-      const close = () => { dlg.close(); dlg.remove(); resolve(); };
-      dlg.append(h('div', { class: 'modal-body' },
-        h('h2', {}, '🧪 Demo hesaplar hazır'),
-        h('p', { class: 'small muted' }, 'Bu hesaplarla giriş yapabilirsin. Şifrelerin hepsi: ', h('b', {}, '123456')),
-        h('div', { class: 'table-wrap' }, h('table', {},
-          h('thead', {}, h('tr', {}, h('th', {}, 'No'), h('th', {}, 'Ad'), h('th', {}, 'E-posta'))),
-          h('tbody', {}, users.map((u) => h('tr', {}, h('td', {}, memberNo(u.member_no)), h('td', {}, u.name), h('td', {}, u.email)))))),
-        h('div', { class: 'modal-actions' }, h('button', { class: 'btn btn-primary', type: 'button', onclick: close }, 'Tamam'))));
-      dlg.addEventListener('cancel', close);
-      document.body.append(dlg);
-      dlg.showModal();
-    });
-  }
+
 
   mount(root,
     h('div', { class: 'page-head' },
       h('div', {}, h('h1', {}, '🛡️ Yönetim'), h('p', { class: 'muted' }, 'Tüm üyeler ve verileri. Bu sayfayı yalnızca sen görebilirsin.')),
       h('div', { class: 'row' },
-        demoCount ? h('button', { class: 'btn btn-sm btn-ghost btn-danger', type: 'button', onclick: deleteDemos }, `Demo hesapları sil (${demoCount})`) : null,
-        h('button', { class: 'btn btn-sm', type: 'button', onclick: createDemos }, '🧪 5 demo hesap oluştur'))),
+        demoCount ? h('button', { class: 'btn btn-sm btn-ghost btn-danger', type: 'button', onclick: deleteDemos }, `Demo hesapları sil (${demoCount})`) : null)),
     h('div', { class: 'stack' },
       h('div', { class: 'card' },
         h('div', { class: 'stat-tiles' },

@@ -17,21 +17,8 @@ const ROOT = path.resolve(here, '..');
 
 const MEALS = ['breakfast', 'lunch', 'dinner', 'snack'];
 
-/* Yönetim panelinden oluşturulan demo hesaplar: e-postalar test için ayrılmış example.com alanında */
+/* Eski sürümde yönetim panelinden oluşturulan demo hesaplar (yalnızca temizlemek için) */
 export const DEMO_DOMAIN = 'example.com';
-export const DEMO_PASSWORD = '123456';
-const DEMO_FIRST = { female: ['Elif', 'Zeynep', 'Selin', 'Merve', 'Ecem', 'Buse', 'Deniz', 'İrem', 'Gizem', 'Nazlı'], male: ['Burak', 'Emre', 'Can', 'Mert', 'Kerem', 'Onur', 'Barış', 'Ozan', 'Tolga', 'Efe'] };
-const DEMO_LAST = ['Kaya', 'Şahin', 'Arslan', 'Çelik', 'Yıldırım', 'Aydın', 'Öztürk', 'Doğan', 'Koç', 'Kurt', 'Polat', 'Erdem'];
-const DEMO_FOODS = {
-  breakfast: [['yumurta', 50, 1, 2], ['beyaz_peynir', 30, 1, 2], ['ekmek', 25, 1, 3], ['zeytin_siyah', 4, 3, 6], ['domates', 120, 1, 1], ['yulaf', 40, 1, 1], ['sut', 200, 1, 1], ['bal', 10, 1, 2], ['simit', 110, 1, 1], ['menemen', 200, 1, 1], ['cay', 100, 1, 3]],
-  lunch: [['mercimek_corbasi', 250, 1, 1], ['tavuk_gogsu', 150, 1, 1], ['bulgur_pilavi', 150, 1, 1], ['coban_salata', 200, 1, 1], ['kuru_fasulye', 250, 1, 1], ['pirinc_pilavi', 150, 1, 1], ['lahmacun', 130, 1, 2], ['ayran', 200, 1, 1], ['tavuk_durum', 300, 1, 1]],
-  dinner: [['kofte', 25, 4, 6], ['makarna', 180, 1, 1], ['somon', 150, 1, 1], ['karniyarik', 200, 1, 1], ['yogurt', 200, 1, 1], ['firin_patates', 150, 1, 1], ['taze_fasulye', 200, 1, 1], ['pizza', 107, 2, 3], ['manti', 250, 1, 1]],
-  snack: [['elma', 170, 1, 1], ['muz', 120, 1, 1], ['ceviz', 5, 3, 6], ['badem', 1.2, 10, 20], ['sutlu_cikolata', 5, 2, 6], ['kahve', 250, 1, 1], ['baklava', 35, 1, 2], ['cips', 40, 1, 1]],
-};
-const rnd = (min, max) => min + Math.random() * (max - min);
-const rndInt = (min, max) => Math.floor(rnd(min, max + 1));
-const pick = (arr) => arr[Math.floor(Math.random() * arr.length)];
-const asciiSlug = (t) => t.toLocaleLowerCase('tr').replace(/[çğıöşü]/g, (c) => ({ ç: 'c', ğ: 'g', ı: 'i', ö: 'o', ş: 's', ü: 'u' }[c])).replace(/[^a-z0-9]+/g, '');
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/;
 const DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
 const IMAGE_DATA_URL_RE = /^data:(image\/(?:jpeg|png|webp|gif));base64,([A-Za-z0-9+/=]+)$/;
@@ -1037,68 +1024,7 @@ export function createApp({ app = express(), db: dbSource, ai, loginRequired = t
     res.json(await daysSummary(user.id, req.query));
   });
 
-  // ── Demo hesaplar (yalnızca yönetici) ───────────────────────────────
-  async function createDemoUser(today, usedNames = new Set()) {
-    const gender = Math.random() < 0.5 ? 'female' : 'male';
-    let name;
-    let email;
-    for (let i = 0; i < 20; i++) {
-      const first = pick(DEMO_FIRST[gender].filter((n) => !usedNames.has(n)));
-      const last = pick(DEMO_LAST.filter((n) => !usedNames.has(n)));
-      name = `${first} ${last}`;
-      email = `${asciiSlug(name.split(' ')[0])}.${asciiSlug(name.split(' ')[1])}${rndInt(10, 99)}@${DEMO_DOMAIN}`;
-      if (!(await userByEmail(email))) break;
-    }
-    for (const part of name.split(' ')) usedNames.add(part); // aynı partide isimler tekrar etmesin
-    const created = await insertUserWithNumber(email, name, hashPassword(DEMO_PASSWORD), null);
-    const id = created.id;
-    const height = Math.round(gender === 'male' ? rnd(170, 188) : rnd(156, 172));
-    const startWeight = Math.round((gender === 'male' ? rnd(72, 98) : rnd(54, 80)) * 10) / 10;
-    const goal = pick(['lose', 'lose', 'maintain', 'gain']);
-    const statements = [
-      [`UPDATE profiles SET gender = ?, birth_date = ?, height_cm = ?, activity_level = ?, goal = ?, target_weight_kg = ?, weekly_rate_kg = ?
-        WHERE user_id = ?`, gender, `${rndInt(1988, 2004)}-${String(rndInt(1, 12)).padStart(2, '0')}-${String(rndInt(1, 28)).padStart(2, '0')}`, height,
-      pick(['sedentary', 'light', 'moderate', 'active']), goal,
-      goal === 'lose' ? Math.round(startWeight - rnd(4, 12)) : goal === 'gain' ? Math.round(startWeight + rnd(3, 8)) : Math.round(startWeight), 0.5, id],
-      ['INSERT INTO logins (user_id, kind, device, user_agent) VALUES (?, ?, ?, ?)', id, 'register', '🧪 Demo hesap (yönetim panelinden oluşturuldu)', 'demo'],
-    ];
-    // son 7 gün: yemekler ve kullanım süresi
-    for (let d = 6; d >= 0; d--) {
-      const date = addDays(today, -d);
-      if (d > 0 && Math.random() < 0.15) continue; // bazı günler boş
-      for (const meal of MEALS) {
-        if (meal === 'snack' && Math.random() < 0.4) continue;
-        const pool = [...DEMO_FOODS[meal]];
-        for (let k = 0; k < (meal === 'snack' ? 1 : rndInt(2, 3)); k++) {
-          const [key, unitGrams, minQ, maxQ] = pool.splice(Math.floor(Math.random() * pool.length), 1)[0];
-          const food = FOOD_BY_KEY.get(key);
-          const qty = rndInt(minQ, maxQ);
-          const grams = Math.round(unitGrams * qty * 10) / 10;
-          const n = scaleNutrients(food.per100, grams);
-          statements.push([`INSERT INTO entries (user_id, date, meal, food_key, name, grams, portion_label, kcal, protein_g, carbs_g, fat_g, fiber_g, source)
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'manual')`, id, date, meal, food.key, food.name, grams, `${grams} g`, n.kcal, n.protein_g, n.carbs_g, n.fat_g, n.fiber_g]);
-        }
-      }
-      statements.push(['INSERT INTO activity (user_id, date, seconds, last_ping) VALUES (?, ?, ?, ?)', id, date, rndInt(3, 35) * 60, Date.parse(`${date}T19:00:00Z`)]);
-    }
-    // 3 kilo ölçümü (2 hafta)
-    const drift = goal === 'lose' ? -0.35 : goal === 'gain' ? 0.2 : 0;
-    for (const [i, d] of [14, 7, 0].entries()) {
-      statements.push(['INSERT INTO body_metrics (user_id, date, weight_kg) VALUES (?, ?, ?)', id, addDays(today, -d), Math.round((startWeight + drift * i + rnd(-0.3, 0.3)) * 10) / 10]);
-    }
-    await db.batch(statements);
-    return { id, member_no: created.member_no, name, email, password: DEMO_PASSWORD };
-  }
-
-  app.post('/api/admin/demo-users', requireAdmin, async (req, res) => {
-    const count = Math.min(Math.max(Number(req.body?.count) || 5, 1), 20);
-    const today = isDate(req.body?.today) ? req.body.today : todayLocal();
-    const users = [];
-    const usedNames = new Set();
-    for (let i = 0; i < count; i++) users.push(await createDemoUser(today, usedNames));
-    res.status(201).json({ users });
-  });
-
+  // ── Eski demo hesapları temizleme (yalnızca yönetici) ─────────────
   app.delete('/api/admin/demo-users', requireAdmin, async (req, res) => {
     const demo = await db.all('SELECT id FROM users WHERE email LIKE ?', `%@${DEMO_DOMAIN}`);
     for (const { id } of demo) {

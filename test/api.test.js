@@ -599,49 +599,6 @@ test('cihaz, giriş geçmişi ve uygulamada geçirilen süre yöneticiye görün
   }
 });
 
-test('yönetici demo hesap oluşturur ve siler', async () => {
-  const db = await freshDb();
-  if (PG_URL) {
-    await db.run('DELETE FROM users');
-    await db.run('UPDATE counters SET value = 0');
-  }
-  const app = createApp({ db, ai: createAI({ client: fakeClient, foods: FOODS }) });
-  const s = await new Promise((resolve) => { const x = app.listen(0, '127.0.0.1', () => resolve(x)); });
-  const root = () => `http://127.0.0.1:${s.address().port}`;
-  try {
-    const admin = client(root);
-    const member = client(root);
-    await admin('/auth/register', { method: 'POST', body: { name: 'Yönetici', email: 'boss@test.com', password: '123456', phone: '05320000001' } });
-    await member('/auth/register', { method: 'POST', body: { name: 'Üye', email: 'uye@test.com', password: '123456', phone: '05320000002' } });
-    assert.equal((await member('/admin/demo-users', { method: 'POST', body: { count: 5 } })).status, 403);
-
-    const created = await admin('/admin/demo-users', { method: 'POST', body: { count: 5, today } });
-    assert.equal(created.status, 201);
-    assert.equal(created.data.users.length, 5);
-    assert.deepEqual(created.data.users.map((u) => u.member_no), [3, 4, 5, 6, 7]);
-    assert.ok(created.data.users.every((u) => u.email.endsWith('@example.com') && u.password === '123456'));
-
-    const list = await admin(`/admin/users?today=${today}`);
-    const demos = list.data.users.filter((u) => u.demo);
-    assert.equal(demos.length, 5);
-    assert.ok(demos.every((u) => u.entry_count > 0 && u.last_weight_kg > 0 && u.phone === null));
-
-    // demo hesaba 123456 ile girilebilir ve verileri görünür
-    const demo = client(root);
-    assert.equal((await demo('/auth/login', { method: 'POST', body: { email: demos[0].email, password: '123456' } })).status, 200);
-    assert.ok((await demo(`/analytics?days=7&end=${today}`)).data.logged_days >= 1);
-
-    // yalnızca demo hesaplar silinir
-    assert.equal((await member('/admin/demo-users', { method: 'DELETE' })).status, 403);
-    const del = await admin('/admin/demo-users', { method: 'DELETE' });
-    assert.equal(del.data.deleted, 5);
-    assert.deepEqual((await admin(`/admin/users?today=${today}`)).data.users.map((u) => u.email), ['boss@test.com', 'uye@test.com']);
-    assert.equal((await demo('/entries')).status, 401);
-  } finally {
-    s.close();
-  }
-});
-
 test('cihaz etiketi tanıma', async () => {
   const { describeDevice } = await import('../src/device.js');
   assert.equal(describeDevice('Mozilla/5.0 (Linux; Android 14; SM-S918B) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Mobile Safari/537.36').label, '📱 Samsung SM-S918B · Android 14 · Chrome');
