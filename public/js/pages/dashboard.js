@@ -73,7 +73,7 @@ export async function render(root, ctx) {
       h('a', { href: '#/vucut' }, h('span', { class: 'ico' }, '⚖️'), 'Kilo / yağ gir')));
 
   const meals = h('div', { class: 'card' },
-    h('div', { class: 'card-head' }, h('h2', {}, 'Öğünler'), h('a', { href: '#/gunluk', class: 'small' }, 'Günlüğe git →')),
+    h('div', { class: 'card-head' }, h('h2', {}, 'Öğünler'), h('a', { href: '#/ekle', class: 'small' }, 'Tümünü gör →')),
     h('div', { class: 'meal-list' }, MEALS.map((m) => {
       const info = day.by_meal[m.key];
       return h('a', { class: 'meal-row', href: `#/ekle?meal=${m.key}` },

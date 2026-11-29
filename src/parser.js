@@ -54,13 +54,13 @@ const NUMBER_WORDS = {
 
 const FILLER = new Set([
   'yedim', 'ictim', 'yedik', 'ictik', 'yiyecegim', 'icecegim', 'yiyorum', 'iciyorum', 'yemistim',
-  'kahvaltida', 'kahvalti', 'kahvaltim', 'oglen', 'ogle', 'oglende', 'aksam', 'aksamda', 'aksamki', 'gece',
+  'kahvaltida', 'kahvalti', 'kahvaltim', 'sabah', 'sabahleyin', 'sabahki', 'oglen', 'ogle', 'oglende', 'aksam', 'aksamda', 'aksamki', 'gece',
   'ara', 'ogun', 'ogunde', 'atistirma', 'atistirmalik', 'olarak', 'yaninda', 'icinde', 'biraz', 'tam',
   'kadar', 'falan', 'filan', 'gibi', 'de', 'da', 'ben', 'bugun', 'sonra', 'once', 'x', 'tanesi',
 ]);
 
 const MEAL_HINTS = [
-  [/kahvalt/, 'breakfast'],
+  [/kahvalt|\bsabah/, 'breakfast'],
   [/\bogle|\boglen/, 'lunch'],
   [/\baksam/, 'dinner'],
   [/ara ogun|atistir|\bgece\b/, 'snack'],

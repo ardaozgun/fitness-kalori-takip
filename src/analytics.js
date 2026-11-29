@@ -1,7 +1,7 @@
 /** Detaylı analiz: kalori/makro trendleri, kilo-yağ değişimi, enerji dengesi, öneriler. */
 import { computeTargets, linearRegression, round, KCAL_PER_KG, navyBodyFat } from './nutrition.js';
 
-export const MEAL_LABELS = { breakfast: 'Kahvaltı', lunch: 'Öğle', dinner: 'Akşam', snack: 'Ara öğün' };
+export const MEAL_LABELS = { breakfast: 'Sabah', lunch: 'Öğlen', dinner: 'Akşam', snack: 'Diğer' };
 const WEEKDAYS = ['Pazar', 'Pazartesi', 'Salı', 'Çarşamba', 'Perşembe', 'Cuma', 'Cumartesi'];
 const WEEKDAYS_SHORT = ['Paz', 'Pzt', 'Sal', 'Çar', 'Per', 'Cum', 'Cmt'];
 
@@ -310,7 +310,7 @@ function buildInsights({ days, logged, averages, goal, targets, macroSplit, week
   const dinner = meals.find((m) => m.meal === 'dinner');
   if (dinner && dinner.pct > 45) add('info', `Günlük kalorinin %${dinner.pct}'i akşam yemeğinden geliyor; öğünleri daha dengeli dağıtmak tokluğu artırabilir.`);
   const snack = meals.find((m) => m.meal === 'snack');
-  if (snack && snack.pct > 30) add('info', `Ara öğünler kalorinin %${snack.pct}'ini oluşturuyor.`);
+  if (snack && snack.pct > 30) add('info', `Atıştırmalıklar (Diğer) kalorinin %${snack.pct}'ini oluşturuyor.`);
   if (topFoods[0] && topFoods[0].pct >= 15) add('info', `En çok kaloriyi "${topFoods[0].name}" yiyeceğinden aldın (toplamın %${topFoods[0].pct}'i).`);
 
   if (weight?.weekly_rate !== null && weight?.weekly_rate !== undefined) {

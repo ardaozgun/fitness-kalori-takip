@@ -1,6 +1,6 @@
 import { api } from '../api.js';
 import {
-  h, mount, field, segmented, MEALS, mealForNow, todayStr, fmt0, fmt1, toast, errorToast, alertBox,
+  h, field, MEALS, fmt0, fmt1, toast, errorToast, alertBox,
   debounce, formDialog, parseNum, loading,
 } from '../ui.js';
 
@@ -96,32 +96,31 @@ function portionLabelOf(item) {
   return `${fmt1(item.qty)} ${p.unit}`;
 }
 
-/* ──────────────────────────── Sayfa ─────────────────────────── */
+/* ──────────────────────────── Ekleme paneli ─────────────────────────── */
 
-export async function render(root, ctx) {
+/**
+ * Bir öğüne yiyecek ekleme paneli (fotoğraf / yazarak / ara + düzenlenebilir liste).
+ * @param {object} ctx sayfa bağlamı (aiEnabled)
+ * @param {{date: string, meal: string, tab?: string, onSaved: (day: object) => void, onCancel: () => void}} opts
+ * @returns {{el: HTMLElement, destroy: () => void}}
+ */
+export function createAddPanel(ctx, { date, meal, tab, onSaved, onCancel }) {
+  const mealInfo = MEALS.find((m) => m.key === meal) || MEALS[0];
   const state = {
-    date: ctx.params.date || todayStr(),
-    meal: MEALS.some((m) => m.key === ctx.params.meal) ? ctx.params.meal : mealForNow(),
-    mealTouched: Boolean(ctx.params.meal),
-    tab: ['photo', 'text', 'search'].includes(ctx.params.tab) ? ctx.params.tab : 'photo',
+    date,
+    meal: mealInfo.key,
+    tab: ['photo', 'text', 'search'].includes(tab) ? tab : 'text',
     cart: [],
     photo: null, // { full, thumb }
     stream: null,
   };
 
-  /* ── üst kontroller ── */
-  const dateInput = h('input', { type: 'date', value: state.date, max: todayStr(), onchange: (e) => { state.date = e.target.value || todayStr(); } });
-  const mealSeg = segmented(MEALS.map((m) => ({ value: m.key, label: `${m.emoji} ${m.label.replace(' yemeği', '')}` })), state.meal, (v) => {
-    state.meal = v;
-    state.mealTouched = true;
-  });
-
   /* ── sepet ── */
   const cartList = h('div', { class: 'cart' });
   const cartTotal = h('div');
-  const saveBtn = h('button', { class: 'btn btn-primary btn-lg', type: 'button', onclick: save }, '✓ Günlüğe kaydet');
-  const cartCard = h('div', { class: 'card' },
-    h('div', { class: 'card-head' }, h('h2', {}, 'Eklenecekler'),
+  const saveBtn = h('button', { class: 'btn btn-primary btn-lg', type: 'button', onclick: save }, `✓ ${mealInfo.label} bölümüne kaydet`);
+  const cartCard = h('div', { class: 'add-cart' },
+    h('div', { class: 'card-head' }, h('h3', {}, 'Eklenecekler'),
       h('button', { class: 'btn btn-sm btn-ghost', type: 'button', onclick: () => { state.cart = []; renderCart(); } }, 'Temizle')),
     cartList,
     h('div', { class: 'sticky-save', style: { marginTop: '12px' } }, cartTotal));
@@ -502,10 +501,6 @@ export async function render(root, ctx) {
           missing ? ` ${missing} tanesi eşleşmedi — listeden seçebilir veya özel besin oluşturabilirsin.` : '',
           res.ai_used ? ' (Yapay zeka yardımıyla)' : '',
           res.ai_error ? h('div', { class: 'small' }, res.ai_error) : null));
-        if (res.meal && !state.mealTouched) {
-          state.meal = res.meal;
-          mealSeg.setValue(res.meal);
-        }
         addItems(res.items);
         textArea.value = '';
       }
@@ -582,7 +577,7 @@ export async function render(root, ctx) {
     saveBtn.disabled = true;
     try {
       const hasPhoto = state.photo && state.cart.some((it) => it.source === 'photo' || !ctx.aiEnabled);
-      await api('/entries', {
+      const day = await api('/entries', {
         method: 'POST',
         body: {
           date: state.date,
@@ -598,30 +593,25 @@ export async function render(root, ctx) {
           })),
         },
       });
-      toast(`${state.cart.length} kalem günlüğe eklendi ✓`);
+      const count = state.cart.length;
+      toast(`${count} kalem ${mealInfo.label} bölümüne eklendi ✓`);
       state.cart = [];
       state.photo = null;
-      photoResult = h('div');
-      renderCart();
-      if (state.tab === 'photo') renderPhotoPane();
-      ctx.navigate(`/gunluk?date=${state.date}`);
+      stopCamera();
+      onSaved(day);
     } catch (err) {
       errorToast(err);
       saveBtn.disabled = false;
     }
   }
 
-  mount(root,
-    h('div', { class: 'page-head' },
-      h('div', {}, h('h1', {}, 'Kalori Hesapla'),
-        h('p', { class: 'muted' }, 'Fotoğrafını çek ya da yediklerini yaz; kalorisini ve makrolarını biz hesaplayalım.'))),
-    h('div', { class: 'stack' },
-      h('div', { class: 'card' },
-        h('div', { class: 'add-controls' }, field('Tarih', dateInput), field('Öğün', mealSeg))),
-      h('div', { class: 'card' }, tabBar, paneWrap),
-      cartCard));
+  const el = h('div', { class: 'add-panel' },
+    h('div', { class: 'add-panel-head' },
+      h('strong', {}, `${mealInfo.emoji} ${mealInfo.label} bölümüne ekle`),
+      h('button', { class: 'btn btn-sm btn-ghost', type: 'button', onclick: () => { stopCamera(); onCancel(); } }, 'Kapat ✕')),
+    tabBar, paneWrap, cartCard);
   renderTabs();
   renderCart();
 
-  return () => stopCamera();
+  return { el, destroy: stopCamera };
 }

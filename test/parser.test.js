@@ -37,6 +37,8 @@ test('öğün ipuçlarını yakalar', () => {
   assert.equal(parse('öğlen mercimek çorbası').meal, 'lunch');
   assert.equal(parse('akşam yemeğinde köfte').meal, 'dinner');
   assert.equal(parse('ara öğün elma').meal, 'snack');
+  assert.equal(parse('sabah 2 yumurta').meal, 'breakfast');
+  assert.equal(parse('sabah 2 yumurta').items[0].food.key, 'yumurta');
   assert.equal(parse('elma').meal, null);
 });
 

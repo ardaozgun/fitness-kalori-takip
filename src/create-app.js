@@ -527,6 +527,26 @@ export function createApp({ app = express(), db: dbSource, ai, loginRequired = t
     return { date, entries, totals, by_meal: byMeal, photos, targets };
   }
 
+  // Gün şeridi için: son N günün toplam kalorisi
+  app.get('/api/entries/days', async (req, res) => {
+    const end = isDate(req.query.end) ? req.query.end : todayLocal();
+    const days = Math.min(Math.max(Number(req.query.days) || 14, 1), 62);
+    const start = addDays(end, -(days - 1));
+    const [rows, targets] = await Promise.all([
+      db.all('SELECT date, SUM(kcal) kcal, COUNT(*) n FROM entries WHERE user_id = ? AND date BETWEEN ? AND ? GROUP BY date', req.user.id, start, end),
+      targetsFor(req.user.id, end),
+    ]);
+    const byDate = new Map(rows.map((r) => [r.date, r]));
+    res.json({
+      calorie_goal: targets.calorie_goal,
+      days: Array.from({ length: days }, (_, i) => {
+        const date = addDays(start, i);
+        const r = byDate.get(date);
+        return { date, kcal: round(r?.kcal || 0), count: r?.n || 0 };
+      }),
+    });
+  });
+
   app.get('/api/entries', async (req, res) => {
     const date = isDate(req.query.date) ? req.query.date : todayLocal();
     res.json(await dayPayload(req.user.id, date));

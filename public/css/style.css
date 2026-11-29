@@ -163,6 +163,7 @@ p { margin: 0; }
 .bottom-nav { display: none; }
 
 main { max-width: 1120px; margin: 0 auto; padding: 24px 20px 48px; }
+main:focus { outline: none; }
 
 @media (max-width: 760px) {
   .topbar { padding: 10px 16px; }
@@ -419,6 +420,41 @@ dialog.modal::backdrop { background: rgba(10, 14, 12, 0.45); }
 .cart-total .kcal { font-size: 1.4rem; font-weight: 800; color: var(--brand-strong); }
 .sticky-save { position: sticky; bottom: 12px; z-index: 5; }
 @media (max-width: 760px) { .sticky-save { bottom: 84px; } }
+
+/* ── Kalori sayfası: tarih şeridi ve öğün bölümleri ────────────────── */
+.date-nav .date-hint { margin-left: 4px; }
+@media (max-width: 600px) { .date-nav .date-hint { display: none; } }
+.day-strip {
+  display: flex; gap: 8px; overflow-x: auto; margin-top: 14px; padding: 2px 2px 6px;
+  scroll-snap-type: x proximity; -webkit-overflow-scrolling: touch;
+}
+.day-chip {
+  flex: none; scroll-snap-align: center; display: flex; flex-direction: column; align-items: center; gap: 2px;
+  min-width: 64px; padding: 8px 6px; border-radius: 12px; border: 1px solid var(--border);
+  background: var(--surface); color: var(--text); font: inherit; cursor: pointer;
+}
+.day-chip:hover { border-color: var(--brand); }
+.day-chip .wd { font-size: 0.72rem; color: var(--text-2); font-weight: 600; text-transform: capitalize; }
+.day-chip .dm { font-size: 0.85rem; font-weight: 700; }
+.day-chip .kc { font-size: 0.75rem; color: var(--text-3); font-variant-numeric: tabular-nums; }
+.day-chip .kc.on { color: var(--good); }
+.day-chip .kc.over { color: var(--danger); }
+.day-chip .kc.under { color: var(--warn); }
+.day-chip.active { background: var(--brand); border-color: var(--brand); }
+.day-chip.active .wd, .day-chip.active .dm, .day-chip.active .kc { color: var(--brand-ink); }
+.meal-mini { display: flex; gap: 10px; flex-wrap: wrap; font-size: 0.85rem; color: var(--text-2); font-variant-numeric: tabular-nums; }
+.macro-details { margin-top: 12px; }
+.macro-details summary { cursor: pointer; font-size: 0.88rem; color: var(--text-2); font-weight: 600; }
+.meal-card-head { display: flex; align-items: center; gap: 12px; }
+.meal-card-head .meal-emoji { font-size: 1.6rem; }
+.meal-card-head .meal-title { flex: 1; min-width: 0; }
+.meal-card-head .meal-kcal { font-weight: 800; white-space: nowrap; }
+.entry-list { margin-top: 8px; }
+.empty-meal { margin-top: 10px; }
+.meal-card .thumbs { margin-top: 12px; }
+.add-panel { margin-top: 14px; padding-top: 14px; border-top: 1px dashed var(--border); }
+.add-panel-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 6px; }
+.add-cart { margin-top: 16px; }
 
 /* ── Günlük ────────────────────────────────────────────────────────── */
 .date-nav { display: flex; align-items: center; gap: 8px; }

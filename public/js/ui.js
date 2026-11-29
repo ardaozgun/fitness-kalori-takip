@@ -88,10 +88,10 @@ export function relativeDay(d) {
 }
 
 export const MEALS = [
-  { key: 'breakfast', label: 'Kahvaltı', emoji: '🍳' },
-  { key: 'lunch', label: 'Öğle yemeği', emoji: '🥗' },
-  { key: 'dinner', label: 'Akşam yemeği', emoji: '🍲' },
-  { key: 'snack', label: 'Ara öğün', emoji: '🍎' },
+  { key: 'breakfast', label: 'Sabah', hint: 'Kahvaltı', emoji: '🍳' },
+  { key: 'lunch', label: 'Öğlen', hint: 'Öğle yemeği', emoji: '🥗' },
+  { key: 'dinner', label: 'Akşam', hint: 'Akşam yemeği', emoji: '🍲' },
+  { key: 'snack', label: 'Diğer', hint: 'Atıştırmalıklar ve ara öğünler', emoji: '🍪' },
 ];
 export const MEAL_LABEL = Object.fromEntries(MEALS.map((m) => [m.key, m.label]));
 

@@ -272,6 +272,24 @@ test('API anahtarı yoksa fotoğraf analizi kapalıdır ama yerel ayrıştırma 
   assert.equal(parsed.data.items[0].grams, 200);
 });
 
+test('gün şeridi: son günlerin toplam kalorisi', async () => {
+  const api = client();
+  await api('/auth/register', { method: 'POST', body: { name: 'Hale', email: 'hale@test.com', password: '123456' } });
+  const d = (n) => { const x = new Date(`${today}T00:00:00Z`); x.setUTCDate(x.getUTCDate() + n); return x.toISOString().slice(0, 10); };
+  await api('/entries', { method: 'POST', body: { date: d(-2), meal: 'breakfast', items: [{ food_key: 'ekmek', grams: 100 }] } });
+  await api('/entries', { method: 'POST', body: { date: d(-2), meal: 'snack', items: [{ food_key: 'elma', grams: 100 }] } });
+  const res = await api(`/entries/days?end=${today}&days=7`);
+  assert.equal(res.status, 200);
+  assert.equal(res.data.days.length, 7);
+  assert.equal(res.data.days.at(-1).date, today);
+  const twoDaysAgo = res.data.days.find((x) => x.date === d(-2));
+  assert.deepEqual(twoDaysAgo, { date: d(-2), kcal: 317, count: 2 });
+  assert.equal(res.data.days.find((x) => x.date === today).count, 0);
+  // eski bir günün kayıtları o güne göre gelir
+  const old = await api(`/entries?date=${d(-2)}`);
+  assert.deepEqual(old.data.entries.map((e) => e.meal), ['breakfast', 'snack']);
+});
+
 test('hesap silme tüm veriyi kaldırır', async () => {
   const api = client();
   await api('/auth/register', { method: 'POST', body: { name: 'Gül', email: 'gul@test.com', password: '123456' } });
