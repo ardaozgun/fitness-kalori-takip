@@ -1,5 +1,5 @@
 import { api } from '../api.js';
-import { h, mount, field, errorToast } from '../ui.js';
+import { h, mount, field, errorToast, toast } from '../ui.js';
 
 export async function render(root, ctx) {
   const isRegister = ctx.path === '/kayit';
@@ -10,11 +10,20 @@ export async function render(root, ctx) {
     autocomplete: isRegister ? 'new-password' : 'current-password', placeholder: isRegister ? 'En az 6 karakter' : 'Şifren',
   });
   const submit = h('button', { class: 'btn btn-primary btn-block btn-lg', type: 'submit' }, isRegister ? 'Hesap oluştur' : 'Giriş yap');
+  const showPw = h('button', {
+    class: 'btn btn-sm btn-ghost pw-toggle', type: 'button', 'aria-label': 'Şifreyi göster',
+    onclick: () => {
+      const hidden = password.type === 'password';
+      password.type = hidden ? 'text' : 'password';
+      showPw.textContent = hidden ? 'Gizle' : 'Göster';
+      showPw.setAttribute('aria-label', hidden ? 'Şifreyi gizle' : 'Şifreyi göster');
+    },
+  }, 'Göster');
 
   const form = h('form', { class: 'stack', novalidate: false },
     isRegister ? field('Ad', name) : null,
     field('E-posta', email),
-    field('Şifre', password),
+    h('div', { class: 'pw-wrap' }, field('Şifre', password), showPw),
     submit);
 
   form.addEventListener('submit', async (e) => {
@@ -22,8 +31,9 @@ export async function render(root, ctx) {
     submit.disabled = true;
     try {
       if (isRegister) {
-        await api('/auth/register', { method: 'POST', body: { name: name.value, email: email.value, password: password.value } });
-        await ctx.afterAuth('/profil?kurulum=1');
+        const res = await api('/auth/register', { method: 'POST', body: { name: name.value, email: email.value, password: password.value } });
+        if (res.claimed_local_data) toast('Hesabın oluşturuldu; daha önce girdiğin kayıtlar bu hesaba aktarıldı ✓');
+        await ctx.afterAuth(res.claimed_local_data ? '/panel' : '/profil?kurulum=1');
       } else {
         await api('/auth/login', { method: 'POST', body: { email: email.value, password: password.value } });
         await ctx.afterAuth('/panel');
@@ -49,6 +59,7 @@ export async function render(root, ctx) {
         h('div', {}, '📷', h('span', {}, 'Tabağının fotoğrafını çek, yapay zeka yemekleri ve gramajı tahmin etsin.')),
         h('div', {}, '✍️', h('span', {}, '"2 dilim rkmek" yazsan bile ekmek olduğunu anlar.')),
         h('div', {}, '📊', h('span', {}, 'Kilo, yağ oranı ve kalori trendlerini detaylı analizlerle izle.')),
+        h('div', {}, '📱', h('span', {}, 'Telefonda ve bilgisayarda aynı e-posta ve şifreyle gir; kayıtların ikisinde de görünür.')),
         h('div', {}, '🔒', h('span', {}, 'Verilerini sadece sen görürsün.'))))));
   (isRegister ? name : email).focus();
 }

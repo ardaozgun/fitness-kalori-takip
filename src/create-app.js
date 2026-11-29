@@ -270,6 +270,19 @@ export function createApp({ app = express(), db: dbSource, ai, loginRequired = t
     const taken = new HttpError(409, 'Bu e-posta ile zaten bir hesap var. Giriş yapmayı deneyin.');
     if (await userByEmail(email)) throw taken;
     let userId;
+    // Giriş kapalıyken (tek kullanıcı modu) girilen veriler, giriş açıldıktan sonra açılan ilk hesaba aktarılır
+    const local = await db.get('SELECT id FROM users WHERE email = ?', LOCAL_USER_EMAIL);
+    if (local) {
+      const [claimed] = await db.batch([
+        ['UPDATE users SET email = ?, name = ?, password_hash = ? WHERE id = ? AND email = ?', email, name, hashPassword(password), local.id, LOCAL_USER_EMAIL],
+        ['DELETE FROM sessions WHERE user_id = ?', local.id],
+      ]);
+      if (claimed.changes) {
+        localUserCache = null;
+        await createSession(db, req, res, local.id);
+        return res.status(201).json({ user: { id: local.id, email, name }, claimed_local_data: true });
+      }
+    }
     try {
       const [created] = await db.batch([
         ['INSERT INTO users (email, name, password_hash) VALUES (?, ?, ?) RETURNING id', email, name, hashPassword(password)],

@@ -411,6 +411,39 @@ test('giriş kapalı (yerel mod): oturum olmadan tek yerel kullanıcıyla çalı
   assert.equal((await client()('/entries')).status, 401);
 });
 
+test('giriş açılınca girişsiz moddaki veriler ilk açılan hesaba aktarılır', async () => {
+  const db = await freshDb();
+  const ai = createAI({ client: fakeClient, foods: FOODS });
+  const listen = (app) => new Promise((resolve) => { const x = app.listen(0, '127.0.0.1', () => resolve(x)); });
+  const json = { 'Content-Type': 'application/json' };
+  // 1) girişsiz kullanım: bir kayıt gir
+  const open = await listen(createApp({ db, ai, loginRequired: false }));
+  const O = `http://127.0.0.1:${open.address().port}/api`;
+  await fetch(`${O}/entries`, { method: 'POST', headers: json, body: JSON.stringify({ date: today, meal: 'breakfast', items: [{ food_key: 'simit', grams: 110 }] }) });
+  open.close();
+  // 2) giriş açık: ilk kayıt olan hesap bu veriyi alır, ikinci hesap boş başlar
+  const secured = await listen(createApp({ db, ai, loginRequired: true }));
+  const root = () => `http://127.0.0.1:${secured.address().port}`;
+  try {
+    const first = client(root);
+    const reg = await first('/auth/register', { method: 'POST', body: { name: 'Kaan', email: 'kaan@test.com', password: '123456' } });
+    assert.equal(reg.status, 201);
+    assert.equal(reg.data.claimed_local_data, true);
+    const mine = (await first(`/entries?date=${today}`)).data.entries;
+    assert.ok(mine.some((e) => e.name === 'Simit'));
+    // aynı hesapla ikinci cihazdan giriş: aynı veriler
+    const phone = client(root);
+    assert.equal((await phone('/auth/login', { method: 'POST', body: { email: 'kaan@test.com', password: '123456' } })).status, 200);
+    assert.deepEqual((await phone(`/entries?date=${today}`)).data.entries.map((e) => e.id), mine.map((e) => e.id));
+    const second = client(root);
+    const reg2 = await second('/auth/register', { method: 'POST', body: { name: 'Lale', email: 'lale@test.com', password: '123456' } });
+    assert.equal(reg2.data.claimed_local_data, undefined);
+    assert.equal((await second(`/entries?date=${today}`)).data.entries.length, 0);
+  } finally {
+    secured.close();
+  }
+});
+
 test('Turso adresi verilince uzak bağlantı seçilir', () => {
   const cfg = databaseConfig({ TURSO_DATABASE_URL: 'libsql://ornek.turso.io', TURSO_AUTH_TOKEN: 'x', VERCEL: '1' });
   assert.deepEqual(cfg, { kind: 'libsql', url: 'libsql://ornek.turso.io', authToken: 'x', remote: true });

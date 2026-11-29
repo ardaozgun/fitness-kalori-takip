@@ -135,9 +135,10 @@ export async function refreshSession() {
   state.storageTemporary = Boolean(me.storage_temporary);
   const notice = document.getElementById('notice');
   notice.classList.toggle('hidden', !state.storageTemporary);
-  notice.textContent = state.storageTemporary
-    ? '⚠️ Veritabanı bağlı değil: kayıtlar geçici, sunucu yeniden başlayınca silinebilir.'
-    : '';
+  notice.textContent = !state.storageTemporary ? ''
+    : state.loginRequired
+      ? '⚠️ Veritabanı bağlı değil: hesaplar ve kayıtlar geçici, sunucu yeniden başlayınca silinebilir. Kalıcı olması için Vercel\'de Supabase bağlanmalı.'
+      : '⚠️ Veritabanı bağlı değil: kayıtlar geçici, sunucu yeniden başlayınca silinebilir.';
 }
 
 setUnauthorizedHandler(() => {

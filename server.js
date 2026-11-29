@@ -21,8 +21,8 @@ if (!process.env.VERCEL && fs.existsSync(envFile) && typeof process.loadEnvFile 
 const dbConfig = databaseConfig(process.env, here);
 const db = () => openDatabase(dbConfig); // ilk istekte açılır; geçici hatada yeniden denenir
 const ai = createAI({ model: process.env.AI_MODEL || DEFAULT_MODEL, foods: FOODS });
-// Giriş şimdilik kapalı (tek kullanıcı). Kullanıcı hesaplarını açmak için: LOGIN_REQUIRED=true
-const loginRequired = process.env.LOGIN_REQUIRED === 'true';
+// Kullanıcı hesapları (giriş/kayıt) açık. Tek kullanıcılı, girişsiz kullanım için: LOGIN_REQUIRED=false
+const loginRequired = process.env.LOGIN_REQUIRED !== 'false';
 const app = createApp({ app: express(), db, ai, loginRequired });
 
 export default app;
@@ -32,7 +32,7 @@ if (!process.env.VERCEL) {
   app.listen(port, () => {
     console.log(`Kalori Takip çalışıyor → http://localhost:${port}`);
     console.log(`Veritabanı: ${dbConfig.error ? `HATA — ${dbConfig.error}` : dbConfig.remote ? 'Turso (uzak)' : dbConfig.url}`);
-    console.log(loginRequired ? 'Giriş: AÇIK (kullanıcı hesapları)' : 'Giriş: KAPALI (yerel tek kullanıcı modu) — açmak için LOGIN_REQUIRED=true');
+    console.log(loginRequired ? 'Giriş: AÇIK (kullanıcı hesapları)' : 'Giriş: KAPALI (tek kullanıcı modu) — açmak için LOGIN_REQUIRED ayarını kaldır');
     console.log(ai.enabled
       ? `Fotoğraf analizi AÇIK (model: ${ai.model})`
       : 'Fotoğraf analizi KAPALI — açmak için ANTHROPIC_API_KEY ortam değişkenini ayarlayın.');

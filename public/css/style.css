@@ -316,6 +316,9 @@ dialog.modal::backdrop { background: rgba(10, 14, 12, 0.45); }
 .auth-hero p { margin-top: 6px; }
 .auth-features { display: grid; gap: 8px; margin-top: 18px; font-size: 0.88rem; color: var(--text-2); }
 .auth-features div { display: flex; gap: 8px; }
+.pw-wrap { position: relative; }
+.pw-wrap .pw-toggle { position: absolute; right: 6px; bottom: 5px; }
+.pw-wrap input { padding-right: 76px; }
 
 /* ── Panel ─────────────────────────────────────────────────────────── */
 .ring-wrap { display: flex; align-items: center; gap: 24px; flex-wrap: wrap; }

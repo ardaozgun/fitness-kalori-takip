@@ -30,22 +30,25 @@ Kalori, makro, kilo ve vücut yağ oranı takip uygulaması. Her kullanıcı ken
 
 ## İnternette yayınlama (Vercel + Supabase)
 
-Vercel'de sunucunun diski kalıcı değildir. Bu yüzden kullanıcı hesapları ve kayıtlar bir bulut veritabanında tutulur; önerilen seçenek **Supabase**'tir (PostgreSQL, ücretsiz plan). Tablolar ilk istekte kendiliğinden oluşur.
+Vercel'de sunucunun diski kalıcı değildir. Kullanıcı hesapları ve kayıtlar bu yüzden **Supabase** (PostgreSQL, ücretsiz plan) veritabanında tutulur; böylece aynı hesapla telefondan ve bilgisayardan girildiğinde aynı veriler görünür. Tablolar ilk istekte kendiliğinden oluşur.
 
-1. **Projeyi Vercel'e aktar:** [vercel.com](https://vercel.com) → **Add New… → Project** → `fitness-kalori-takip` → **Import** → **Deploy**. Ayarlara dokunma. Site hemen çalışır, ama veritabanı bağlanana kadar kayıtlar geçicidir (sayfanın üstünde sarı uyarı görünür) ve sunucu yeniden başlayınca silinebilir.
-2. **Supabase bağlantı adresini al:** [supabase.com](https://supabase.com) → projen (yoksa **New project**; şifreyi not al) → üstteki **Connect** düğmesi.
-   - **Transaction pooler** bölümündeki adresi kopyala. Şuna benzer: `postgresql://postgres.abcd:[YOUR-PASSWORD]@aws-0-eu-central-1.pooler.supabase.com:6543/postgres`
-   - `[YOUR-PASSWORD]` kısmını köşeli parantezlerle birlikte silip yerine veritabanı şifreni yaz.
-   - Şifreni hatırlamıyorsan: **Project Settings → Database → Reset database password**. Yeni şifre yalnızca harf ve rakamdan oluşsun.
-   - "Direct connection" adresini kullanma; Vercel ona bağlanamaz.
-3. **Vercel'e ekle:** proje → **Settings → Environment Variables** → Key: `DATABASE_URL`, Value: az önce düzenlediğin adres → **Save**.
-4. **Fotoğraf analizi (isteğe bağlı):** aynı yere `ANTHROPIC_API_KEY` ekle.
-5. **Yeniden yayınla:** **Deployments** → en üstteki yayın → **⋯** → **Redeploy**. Yeni değişkenler ancak yeniden yayında etkin olur.
-6. `https://<proje-adın>.vercel.app` adresini aç ve kayıt ol. Telefondan da aynı adresle girilir; site HTTPS olduğu için tarayıcı içi kamera da çalışır.
+1. **Projeyi Vercel'e aktar:** [vercel.com](https://vercel.com) → **Add New… → Project** → `fitness-kalori-takip` → **Import** → **Deploy**. Veritabanı bağlanana kadar sayfanın üstünde "Veritabanı bağlı değil" uyarısı görünür; o sürede açılan hesaplar geçicidir.
+2. **Supabase'i bağla (en kolay yol, şifre kopyalamak gerekmez):** Vercel'de proje → **Storage** sekmesi → **Create Database** → **Supabase** → **Continue**.
+   - Bölge sorulursa **Washington, D.C. (iad1)** gibi ABD Doğu'yu seç; Vercel sunucusu da varsayılan olarak oradadır.
+   - Oluşturduktan sonra projeye **Connect** et.
+   - Bu adım `POSTGRES_URL` dahil gerekli değişkenleri otomatik ekler.
+3. **Fotoğraf analizi (isteğe bağlı):** **Settings → Environment Variables** → `ANTHROPIC_API_KEY` ekle.
+4. **Yeniden yayınla:** **Deployments** → en üstteki yayın → **⋯** → **Redeploy**.
+5. `https://<proje-adın>.vercel.app` adresini aç ve **Kayıt ol**. Telefondan aynı adrese girip aynı e-posta ve şifreyle **Giriş yap**.
 
-Kayıtları Supabase'de **Table Editor** bölümünden görebilirsin. Tablolarda Row Level Security açıktır; bu sayede Supabase'in herkese açık API'si bu tablolara erişemez, uygulamanın kendi bağlantısı ise normal çalışır.
+Sarı "Veritabanı bağlı değil" uyarısı kaybolduysa bağlantı tamamdır. Kayıtları Supabase'de **Table Editor** bölümünden görebilirsin. Tablolarda Row Level Security açıktır: Supabase'in herkese açık API'si bu tablolara erişemez, uygulamanın kendi bağlantısı ise normal çalışır.
 
-> **Alternatifler:** Vercel'de **Storage → Create Database → Supabase** ile yeni bir Supabase projesi oluşturup bağlarsan adres (`POSTGRES_URL`) otomatik eklenir. Turso kullanmak istersen `TURSO_DATABASE_URL` ve `TURSO_AUTH_TOKEN` değişkenleri de desteklenir.
+> **Var olan bir Supabase projesini kullanmak istersen:**
+> 1. supabase.com'da projeyi aç → **Connect** → **Transaction pooler** adresini kopyala.
+> 2. Adresteki `[YOUR-PASSWORD]` kısmını veritabanı şifrenle değiştir.
+> 3. Vercel'de **Settings → Environment Variables** kısmına `DATABASE_URL` olarak ekle ve yeniden yayınla.
+>
+> Turso kullanmak istersen `TURSO_DATABASE_URL` ve `TURSO_AUTH_TOKEN` değişkenleri de desteklenir.
 
 GitHub'a her push'tan sonra Vercel siteyi otomatik günceller.
 
@@ -63,7 +66,7 @@ npm start
 
 Ardından tarayıcıda **http://localhost:3000** adresini aç. Site doğrudan panelle açılır.
 
-> **Giriş şimdilik kapalı:** Giriş sayfası yoktur (bilgisayarında da, Vercel'de de); herkes tek bir ortak kullanıcıyla çalışır. Adını Profil sayfasından değiştirebilirsin. Kullanıcı hesaplarını açmak için `LOGIN_REQUIRED=true` ayarla: bilgisayarında `.env` dosyasına, Vercel'de **Settings → Environment Variables** kısmına yaz. Giriş kapalıyken site adresini bilen herkes aynı verileri görür ve değiştirebilir, bu yüzden adresi paylaşma.
+> **Kullanıcı hesapları:** Herkes kendi e-posta ve şifresiyle kayıt olur ve yalnızca kendi verisini görür. Aynı hesapla telefondan ve bilgisayardan girilebilir; kayıtlar ikisinde de görünür. Girişsiz, tek kullanıcılı kullanım için `LOGIN_REQUIRED=false` ayarla. O modda girilen veriler, giriş yeniden açıldığında oluşturulan **ilk hesaba** aktarılır.
 
  Yerelde veritabanı `data/kalori.db` dosyasıdır ve ilk çalıştırmada kendiliğinden oluşur. `.env` içine `DATABASE_URL` yazarsan yerelde de canlı (Supabase) veritabanını kullanırsın.
 
@@ -88,7 +91,7 @@ Vercel'de yayınladıysan telefondan `https://<proje-adın>.vercel.app` adresine
 | `POSTGRES_URL` | — | Vercel'in Supabase entegrasyonunun eklediği adres (otomatik tanınır) |
 | `TURSO_DATABASE_URL` / `TURSO_AUTH_TOKEN` | — | Supabase yerine Turso kullanılacaksa |
 | `ANTHROPIC_API_KEY` | — | Fotoğraf analizi ve yapay zeka yedeği için |
-| `LOGIN_REQUIRED` | `false` | `true` yapılırsa giriş sayfası ve kullanıcı hesapları açılır |
+| `LOGIN_REQUIRED` | `true` | `false` yapılırsa giriş sayfası kapanır, herkes tek bir ortak kullanıcıyla çalışır |
 | `PORT` | `3000` | Sunucu portu (yalnızca yerel) |
 | `DB_FILE` | `data/kalori.db` | Bulut veritabanı tanımlı değilken kullanılan yerel SQLite dosyası |
 | `AI_MODEL` | `claude-opus-5-5` | Kullanılacak Claude modeli |
