@@ -80,6 +80,14 @@ export function exerciseAnim(frames = [], { size = 'md', alt = '' } = {}) {
     ...frames.slice(0, 2).map((src, i) => h('img', { src, alt: '', loading: 'lazy', decoding: 'async', draggable: 'false', class: i ? 'f2' : 'f1' })));
 }
 
+/** Vücut bölümünün alt sekmeleri: Ölçümler · Form fotoğrafları · Adım */
+export function bodyTabs(active) {
+  const items = [['/vucut', 'ruler', 'Ölçümler'], ['/form', 'camera', 'Form fotoğrafları'], ['/adim', 'footprints', 'Adım']];
+  return h('nav', { class: 'subnav', 'aria-label': 'Vücut bölümleri' }, items.map(([path, ico, label]) => h('a', {
+    href: `#${path}`, class: path === active ? 'active' : null, 'aria-current': path === active ? 'page' : null,
+  }, icon(ico), label)));
+}
+
 /** Kullanıcıya göre sabit renkli avatar */
 export function avatar(name, id = 0, size = '') {
   const hue = (Number(id) * 67 + 220) % 360;

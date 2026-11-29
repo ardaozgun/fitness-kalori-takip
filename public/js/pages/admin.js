@@ -81,10 +81,12 @@ async function renderList(root, ctx) {
     h('td', { class: 'num' }, fmt0(u.program_count)),
     h('td', { class: 'num' }, fmt0(u.friend_count)),
     h('td', { class: 'num' }, fmt0(u.messages_sent)),
+    h('td', { class: 'num' }, u.last_steps != null ? fmt0(u.last_steps) : '—'),
+    h('td', { class: 'num' }, fmt0(u.photo_count)),
     h('td', {}, [GENDERS[u.gender], u.age ? `${u.age} yaş` : null, u.height_cm ? `${fmt0(u.height_cm)} cm` : null].filter(Boolean).join(' · ') || '—'),
     h('td', {}, GOALS[u.goal] || '—', u.target_weight_kg ? ` (${fmt1(u.target_weight_kg)} kg)` : ''),
     h('td', {}, h('span', { class: 'link' }, 'Görüntüle →'))))
-      : [h('tr', {}, h('td', { colspan: '19', class: 'muted' }, 'Eşleşen üye yok.'))]));
+      : [h('tr', {}, h('td', { colspan: '21', class: 'muted' }, 'Eşleşen üye yok.'))]));
   }
   search.addEventListener('input', draw);
   draw();
@@ -126,7 +128,7 @@ async function renderList(root, ctx) {
         h('div', { class: 'table-wrap', style: { marginTop: '12px' } },
           h('table', { class: 'admin-table' },
             h('thead', {}, h('tr', {},
-              ...['No', 'Ad', 'Telefon', 'E-posta', 'Son görülme', 'Toplam süre', 'Son cihaz', 'Kayıt tarihi', 'Son yemek kaydı', 'Kayıtlı gün', 'Son kilo', 'Antrenman', 'Son antrenman', 'Program', 'Arkadaş', 'Mesaj', 'Bilgiler', 'Hedef', ''].map((x) => h('th', {}, x)))),
+              ...['No', 'Ad', 'Telefon', 'E-posta', 'Son görülme', 'Toplam süre', 'Son cihaz', 'Kayıt tarihi', 'Son yemek kaydı', 'Kayıtlı gün', 'Son kilo', 'Antrenman', 'Son antrenman', 'Program', 'Arkadaş', 'Mesaj', 'Son adım', 'Form foto', 'Bilgiler', 'Hedef', ''].map((x) => h('th', {}, x)))),
             tbody)))));
   setTimeout(() => search.focus(), 0);
   return undefined;
@@ -144,7 +146,7 @@ async function renderMember(root, ctx, id) {
     mount(root, h('a', { class: 'back-link', href: '#/yonetim' }, icon('arrow-left'), 'Tüm üyeler'), alertBox('danger', null, err.message));
     return undefined;
   }
-  const { user, profile: p, targets: t, body, menus, custom_foods: customFoods, analytics: a, usage, logins, sessions, workouts = [], programs = [], friends = [], messages = { sent: 0, received: 0 }, privacy } = data;
+  const { user, profile: p, targets: t, body, menus, custom_foods: customFoods, analytics: a, usage, logins, sessions, workouts = [], programs = [], friends = [], messages = { sent: 0, received: 0 }, privacy, steps, progress_photo_count: photoCount = 0, schedule, periods } = data;
 
   /* ── hesap ve kullanım ── */
   const maxDay = Math.max(60, ...usage.daily.map((d) => d.seconds));
@@ -266,6 +268,10 @@ async function renderMember(root, ctx, id) {
       stat('Arkadaş', fmt0(friends.length), null, friends.length ? friends.slice(0, 4).map((f) => f.name).join(', ') : null),
       stat('Gönderilen mesaj', fmt0(messages.sent)),
       stat('Alınan mesaj', fmt0(messages.received), null, 'İçerikler gösterilmez'),
+      steps ? stat('Adım (7 gün ort.)', steps.avg_7 != null ? fmt0(steps.avg_7) : '—', null, `Hedef ${fmt0(steps.goal)}`) : null,
+      stat('Form fotoğrafı', fmt0(photoCount), null, 'Yalnızca sayısı gösterilir'),
+      schedule ? textStat('Haftalık plan', schedule.has_plan ? schedule.days.map((d) => `${d.label.slice(0, 3)}: ${d.day_name || '—'}`).join(' · ') : 'Plan yok') : null,
+      periods ? textStat('Forma girme dönemi', periods.active ? `Sürüyor: ${periods.active.day_number}/${periods.active.total_days}. gün` : periods.latest_finished ? `Son dönem ${fmtShortDate(periods.latest_finished.end_date)} bitti` : 'Hiç başlamadı') : null,
       privacy ? textStat('Paylaşım', [privacy.share_meals ? 'öğünler' : null, privacy.share_workouts ? 'antrenmanlar' : null, privacy.share_weight ? 'kilo' : null].filter(Boolean).join(', ') || 'Hiçbir şey') : null),
     workouts.length ? h('div', { class: 'table-wrap', style: { marginTop: '14px' } }, h('table', {},
       h('thead', {}, h('tr', {}, ...['Tarih', 'Antrenman', 'Hareketler', 'Set', 'Hacim', 'Süre'].map((x) => h('th', { class: ['Set', 'Hacim', 'Süre'].includes(x) ? 'num' : '' }, x)))),

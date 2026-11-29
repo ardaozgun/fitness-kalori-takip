@@ -1,4 +1,5 @@
 import { h, mount, icon, iconTile, avatar, memberNo, segmented, confirmDialog, errorToast } from '../ui.js';
+import { telegramCard } from '../components/telegram.js';
 
 export async function render(root, ctx) {
   const n = ctx.counts?.unread_messages || 0;
@@ -22,11 +23,14 @@ export async function render(root, ctx) {
     h('div', { class: 'more-grid' },
       tile('#/sohbet', 'message-circle', 'brand', 'Sohbet', 'Arkadaşlarınla mesajlaş', n),
       tile('#/vucut', 'scale', 'green', 'Vücut', 'Kilo, yağ oranı, ölçüler'),
+      tile('#/adim', 'footprints', 'blue', 'Adım', 'Günlük adımını gir'),
+      tile('#/form', 'camera', 'pink', 'Form fotoğrafları', 'Önce / sonra karşılaştır'),
       tile('#/analiz', 'chart-line', 'blue', 'Analiz', 'Trendler ve öneriler'),
       tile('#/menuler', 'bookmark', 'amber', 'Menülerim', 'Kayıtlı yemeklerin'),
       tile('#/antrenman?tab=hareketler', 'dumbbell', 'violet', 'Hareketler', 'Görselli hareket kütüphanesi'),
       tile('#/profil', 'settings', 'gray', 'Profil', 'Hedefler ve gizlilik'),
       ctx.user.is_admin ? tile('#/yonetim', 'shield', 'pink', 'Yönetim', 'Tüm üyeler') : null),
+    h('div', { style: { marginTop: '16px' } }, telegramCard()),
     h('div', { class: 'card', style: { marginTop: '16px' } },
       h('div', { class: 'card-head' }, h('div', { class: 'title-row' }, iconTile('moon', 'violet', 'sm'), h('h2', {}, 'Görünüm'))),
       theme),

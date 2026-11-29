@@ -9,6 +9,7 @@ import {
 } from '../ui.js';
 import { macroBars } from './dashboard.js';
 import { createAddPanel } from '../components/add-panel.js';
+import { periodCta, periodBar, startPeriodDialog, scoreRing, scoreLabel, durationAdj } from '../components/period.js';
 
 const SOURCE_BADGE = { photo: 'fotoğraf', ai_text: 'yapay zeka' };
 const DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
@@ -16,9 +17,38 @@ const STRIP_DAYS = 14;
 const weekdayShort = new Intl.DateTimeFormat('tr-TR', { weekday: 'short', timeZone: 'UTC' });
 const dayMonth = new Intl.DateTimeFormat('tr-TR', { day: 'numeric', month: 'short', timeZone: 'UTC' });
 
+/** Dönem yokken: "Forma girmeye hazırım" daveti, biten dönemin analizi ve geçmiş dönemler */
+async function renderClosed(root, ctx, periods) {
+  const last = periods.latest_finished;
+  const report = last ? await api(`/periods/${last.id}/report?today=${todayStr()}`).catch(() => null) : null;
+  const start = () => startPeriodDialog(() => ctx.navigate('/ekle'));
+  mount(root,
+    h('div', { class: 'page-head' },
+      h('div', {}, h('h1', {}, 'Kalori'), h('p', { class: 'muted' }, 'Kalori takibi, seçtiğin süre boyunca açık kalır; süre bitince analizin hazırlanır.')),
+      h('a', { class: 'btn btn-sm', href: '#/menuler' }, icon('bookmark'), 'Menülerim')),
+    h('div', { class: 'stack' },
+      report ? h('a', { class: 'card row nowrap', href: `#/donem?id=${last.id}`, style: { color: 'inherit', textDecoration: 'none', gap: '18px' } },
+        scoreRing(report.score),
+        h('div', { style: { flex: 1, minWidth: 0 } },
+          h('span', { class: 'badge good' }, 'Dönem bitti'),
+          h('h2', { style: { marginTop: '6px' } }, `${durationAdj(last.total_days)} dönemin analizi hazır`),
+          h('p', { class: 'small muted', style: { marginTop: '4px' } }, `${fmtFullDate(last.start_date)} – ${fmtFullDate(last.end_date)} · ${scoreLabel(report.score)}`),
+          h('span', { class: 'small', style: { color: 'var(--brand-strong)', fontWeight: 600, display: 'inline-block', marginTop: '6px' } }, 'Analizi gör →'))) : null,
+      periodCta(start),
+      periods.finished.length > 1 ? h('div', { class: 'card' },
+        h('div', { class: 'card-head' }, h('h2', {}, 'Geçmiş dönemler')),
+        periods.finished.map((x) => h('a', { class: 'period-hist', href: `#/donem?id=${x.id}` },
+          h('span', { class: 'ico-tile sm tone-orange' }, icon('flame')),
+          h('div', { class: 'info' }, h('b', {}, durationAdj(x.total_days), ' dönem'), h('div', { class: 'meta' }, `${fmtFullDate(x.start_date)} – ${fmtFullDate(x.end_date)}`)),
+          icon('chevron-right', { cls: 'muted' })))) : null));
+}
+
 export async function render(root, ctx) {
   const today = todayStr();
-  let date = DATE_RE.test(ctx.params.date || '') && ctx.params.date <= today ? ctx.params.date : today;
+  const periods = await api(`/periods?today=${today}`);
+  if (!periods.active) return renderClosed(root, ctx, periods);
+  const period = periods.active;
+  let date = DATE_RE.test(ctx.params.date || '') && ctx.params.date <= today && ctx.params.date >= period.start_date ? ctx.params.date : today;
   let day = null;
   let strip = null;
   let panel = null; // { meal, el, destroy }
@@ -31,7 +61,7 @@ export async function render(root, ctx) {
   const summaryCard = h('div', { class: 'card' });
   const sections = Object.fromEntries(MEALS.map((m) => [m.key, h('section', { class: 'card meal-card', id: `ogun-${m.key}` })]));
 
-  mount(root, head, h('div', { class: 'stack' }, dateCard, summaryCard, ...MEALS.map((m) => sections[m.key])));
+  mount(root, head, periodBar(period, { onNavigate: ctx.navigate }), h('div', { class: 'stack' }, dateCard, summaryCard, ...MEALS.map((m) => sections[m.key])));
 
   function stripEnd() {
     // seçili gün şeritte görünsün: son 14 gün içindeyse bugünle biter, değilse seçili günü ortalar
@@ -46,7 +76,7 @@ export async function render(root, ctx) {
   }
 
   async function goTo(newDate) {
-    if (!newDate || newDate > today) return;
+    if (!newDate || newDate > today || newDate < period.start_date) return;
     closePanel();
     date = newDate;
     history.replaceState(null, '', `#/ekle?date=${date}`);
@@ -104,8 +134,8 @@ export async function render(root, ctx) {
         h('a', { class: 'btn btn-sm', href: '#/menuler' }, icon('bookmark'), 'Menülerim')),
     ].filter(Boolean));
 
-    const input = h('input', { type: 'date', value: date, max: today, 'aria-label': 'Tarih seç', onchange: (e) => goTo(e.target.value) });
-    const chips = (strip?.days || []).map((d) => {
+    const input = h('input', { type: 'date', value: date, max: today, min: period.start_date, 'aria-label': 'Tarih seç', onchange: (e) => goTo(e.target.value) });
+    const chips = (strip?.days || []).filter((d) => d.date >= period.start_date).map((d) => {
       const goal = strip.calorie_goal;
       const status = !d.count ? '' : d.kcal > goal * 1.1 ? 'over' : d.kcal < goal * 0.9 ? 'under' : 'on';
       return h('button', {
@@ -123,10 +153,10 @@ export async function render(root, ctx) {
 
     dateCard.replaceChildren(
       h('div', { class: 'date-nav' },
-        h('button', { class: 'btn btn-icon', type: 'button', 'aria-label': 'Önceki gün', onclick: () => goTo(addDays(date, -1)) }, icon('chevron-left')),
+        h('button', { class: 'btn btn-icon', type: 'button', 'aria-label': 'Önceki gün', disabled: date <= period.start_date, onclick: () => goTo(addDays(date, -1)) }, icon('chevron-left')),
         input,
         h('button', { class: 'btn btn-icon', type: 'button', 'aria-label': 'Sonraki gün', disabled: date >= today, onclick: () => goTo(addDays(date, 1)) }, icon('chevron-right')),
-        h('span', { class: 'small muted date-hint' }, 'Eski günlerde ne yediğini görmek için bir gün seç')),
+        h('span', { class: 'small muted date-hint' }, 'Dönemin önceki günlerini görmek için bir gün seç')),
       stripEl,
     );
     // seçili gün görünür olsun

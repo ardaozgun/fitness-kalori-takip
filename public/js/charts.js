@@ -34,7 +34,7 @@ export function makeChart(canvas, config) {
   Chart.defaults.locale = 'tr-TR';
   Chart.defaults.color = c.text;
   Chart.defaults.borderColor = c.grid;
-  Chart.defaults.font.family = 'system-ui, -apple-system, "Segoe UI", Roboto, sans-serif';
+  Chart.defaults.font.family = '"Inter", system-ui, -apple-system, "Segoe UI", Roboto, sans-serif';
   Chart.defaults.font.size = 12;
   Chart.defaults.plugins.legend.display = false; // açıklamalar HTML olarak çizilir
   Chart.defaults.plugins.tooltip.backgroundColor = c.ink;

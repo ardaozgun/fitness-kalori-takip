@@ -160,7 +160,7 @@ export function registerPeriodRoutes(app, h) {
       top_foods: a.top_foods.slice(0, 5),
       best_day: a.best_day,
       highest_day: a.highest_day,
-      photos: photos.length ? [photos[0], ...(photos.length > 1 ? [photos[photos.length - 1]] : [])] : [],
+      photos: pickBeforeAfter(photos),
       notes,
       insights: a.insights,
     };
@@ -172,6 +172,23 @@ export function registerPeriodRoutes(app, h) {
   });
 
   return { listFor };
+}
+
+/** Önce/sonra: aynı pozda, farklı tarihli ilk ve son fotoğraf; yoksa en son fotoğraf */
+function pickBeforeAfter(photos) {
+  if (!photos.length) return [];
+  const byPose = new Map();
+  for (const ph of photos) {
+    if (!byPose.has(ph.pose)) byPose.set(ph.pose, []);
+    byPose.get(ph.pose).push(ph);
+  }
+  let best = null;
+  for (const list of byPose.values()) {
+    const first = list[0];
+    const last = list[list.length - 1];
+    if (last.date > first.date && (!best || daysBetween(first.date, last.date) > daysBetween(best[0].date, best[1].date))) best = [first, last];
+  }
+  return best || [photos[photos.length - 1]];
 }
 
 export const periodCleanupStatements = (id) => [['DELETE FROM diet_periods WHERE user_id = ?', id]];

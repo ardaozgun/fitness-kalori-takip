@@ -1,7 +1,7 @@
 import { api } from '../api.js';
 import {
   h, mount, field, todayStr, fmt0, fmt1, fmt2, signed, toast, errorToast, confirmDialog, parseNum, stat, alertBox, fmtShortDate,
-  fmtFullDate, icon, emptyState,
+  fmtFullDate, icon, emptyState, bodyTabs,
 } from '../ui.js';
 import { makeChart, axes, colors, referenceLine, chartsAvailable } from '../charts.js';
 
@@ -182,11 +182,12 @@ export async function render(root, ctx) {
       : emptyState('ruler', 'Henüz ölçüm yok', 'Kilonu ve istersen yağ oranını, bel/boyun ölçülerini yukarıdan gir.');
 
     mount(root,
+      bodyTabs('/vucut'),
       h('div', { class: 'page-head' },
         h('div', {}, h('h1', {}, 'Vücut Ölçümleri'), h('p', { class: 'muted' }, 'Kilo, yağ oranı ve çevre ölçülerini takip et.'))),
       h('div', { class: 'stack' },
         !profile.height_cm || !profile.gender
-          ? alertBox('info', 'ℹ️', 'VKİ, ideal kilo ve yağ oranı hesapları için profiline boy ve cinsiyet ekle. ', h('a', { href: '#/profil' }, 'Profile git →'))
+          ? alertBox('info', null, 'VKİ, ideal kilo ve yağ oranı hesapları için profiline boy ve cinsiyet ekle. ', h('a', { href: '#/profil' }, 'Profile git →'))
           : null,
         h('div', { class: 'card' }, h('div', { class: 'card-head' }, h('h2', {}, 'Özet')), tiles),
         h('div', { class: 'card' }, h('div', { class: 'card-head' }, h('h2', {}, 'Yeni ölçüm'), h('span', { class: 'sub' }, 'Aynı güne tekrar girersen güncellenir')), form),

@@ -3,6 +3,7 @@ import {
   h, mount, icon, iconTile, emptyState, exerciseAnim, fmt0, fmt1, toast, errorToast, confirmDialog, todayStr, fmtShortDate, debounce,
 } from '../ui.js';
 import { showExercise, loadLibrary } from '../components/exercise-picker.js';
+import { weekStrip, editSchedule } from '../components/week-plan.js';
 
 const DRAFT_KEY = 'workout-draft';
 export function readDraft() {
@@ -44,11 +45,12 @@ function weekBars(weeks) {
 
 export async function render(root, ctx) {
   const tab = ['programlar', 'ilerleme', 'hareketler'].includes(ctx.params.tab) ? ctx.params.tab : 'programlar';
-  const [programs, stats, templates, sessions] = await Promise.all([
+  const [programs, stats, templates, sessions, schedule] = await Promise.all([
     api('/workouts/programs'),
     api(`/workouts/stats?today=${todayStr()}`),
     api('/workouts/templates'),
     api('/workouts/sessions?limit=20'),
+    api(`/workouts/schedule?today=${todayStr()}`),
   ]);
   const draft = readDraft();
 
@@ -93,7 +95,7 @@ export async function render(root, ctx) {
         d.exercises.map((e) => h('div', { class: 'ex-row' },
           exerciseAnim(e.frames, { size: 'sm', alt: e.name }),
           h('div', { class: 'info' }, h('b', {}, e.name), h('div', { class: 'meta' }, [e.muscle, e.note].filter(Boolean).join(' · '))),
-          h('div', { class: 'sets' }, `${e.sets} × ${e.reps}`)))))),
+          h('div', { class: 'sets' }, `${e.warmup_sets ? `${e.warmup_sets}I + ` : ''}${e.sets} × ${e.reps}`)))))),
       h('div', { class: 'modal-actions' },
         h('button', { class: 'btn', type: 'button', onclick: close }, 'Vazgeç'),
         h('button', { class: 'btn btn-primary', type: 'button', onclick: () => { close(); addTemplate(t); } }, icon('plus'), 'Programlarıma ekle'))));
@@ -121,9 +123,28 @@ export async function render(root, ctx) {
         h('a', { class: 'btn btn-sm btn-primary', href: `#/antrenman/basla?program=${p.id}&day=${i}`, style: { marginTop: '10px' } }, icon('play'), 'Başla')))));
   }
 
+  function planCard() {
+    const list = programs.programs;
+    if (!list.length) return null;
+    const c = schedule.completion;
+    const reload = () => ctx.navigate('/antrenman?tab=programlar&keepScroll=1');
+    const edit = () => editSchedule(list, schedule, reload);
+    return h('div', { class: 'card', style: { marginBottom: '16px' } },
+      h('div', { class: 'card-head' },
+        h('div', { class: 'title-row' }, iconTile('calendar-days', 'brand', 'sm'),
+          h('div', {}, h('h2', {}, 'Haftalık planın'),
+            h('div', { class: 'sub' }, schedule.has_plan
+              ? `Bu hafta ${c.done}/${c.due} antrenman yapıldı · toplam ${c.planned} gün planlı${c.extra ? ` · +${c.extra} ekstra` : ''}`
+              : 'Hangi gün hangi antrenmanı yapacağını seç'))),
+        h('button', { class: `btn btn-sm${schedule.has_plan ? '' : ' btn-primary'}`, type: 'button', onclick: edit }, icon(schedule.has_plan ? 'pencil' : 'plus'), schedule.has_plan ? 'Planı düzenle' : 'Plan oluştur')),
+      schedule.has_plan ? weekStrip(schedule) : h('div', { class: 'week-plan-empty' },
+        h('p', { class: 'small muted' }, 'Örnek: Pazartesi İtiş, Salı Çekiş, Çarşamba Bacak, Perşembe dinlenme… Plan yapınca o günün antrenmanı panelde seni bekler; yaptığın ve kaçırdığın günleri buradan takip edersin.')));
+  }
+
   async function renderPrograms() {
     const list = programs.programs;
     mount(body,
+      planCard(),
       draft ? h('div', { class: 'alert info', style: { marginBottom: '16px' } }, h('span', { class: 'ico' }, icon('timer')),
         h('div', { style: { flex: 1 } }, h('b', {}, 'Devam eden bir antrenmanın var: '), draft.day_name || draft.program_name || 'Serbest antrenman', '. '),
         h('a', { href: '#/antrenman/basla', class: 'btn btn-sm btn-primary' }, 'Devam et')) : null,

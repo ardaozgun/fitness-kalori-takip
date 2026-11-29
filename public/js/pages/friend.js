@@ -81,7 +81,17 @@ export async function render(root, ctx) {
         errorToast(err);
       }
     };
+    const st = p.steps;
     workoutsCard = h('div', { class: 'stack' },
+      st ? h('div', { class: 'card' },
+        h('div', { class: 'card-head' }, h('div', { class: 'title-row' }, iconTile('footprints', 'green', 'sm'), h('h2', {}, 'Adım')), h('span', { class: 'sub' }, `Hedef ${fmt0(st.goal)}`)),
+        h('div', { class: 'row', style: { alignItems: 'baseline', gap: '6px' } },
+          h('span', { class: 'num', style: { fontSize: '1.6rem', fontWeight: 800 } }, fmt0(st.today)), h('span', { class: 'muted' }, 'adım bugün')),
+        h('div', { style: { margin: '8px 0 14px' } }, progressBar(Math.min(st.today, st.goal), st.goal, st.today >= st.goal ? 'var(--good)' : 'var(--series-3)')),
+        h('div', { class: 'mini-bars', style: { gridTemplateColumns: 'repeat(7, minmax(0, 1fr))' } }, st.last7.map((d) => h('div', { class: 'mini-bar', title: `${fmtShortDate(d.date)}: ${fmt0(d.steps)} adım` },
+          h('span', { class: 'v num' }, d.steps ? `${Math.round(d.steps / 1000)}b` : ''),
+          h('i', { style: { height: `${Math.max(3, (d.steps / Math.max(st.goal, ...st.last7.map((x) => x.steps))) * 70)}px`, background: 'var(--series-3)' } }),
+          h('span', { class: 'd' }, fmtShortDate(d.date).split(' ')[0]))))) : null,
       h('div', { class: 'card' },
         h('div', { class: 'card-head' }, h('div', { class: 'title-row' }, iconTile('dumbbell', 'brand', 'sm'), h('h2', {}, 'Son antrenmanları'))),
         w.sessions.length ? h('div', {}, w.sessions.map((x) => {

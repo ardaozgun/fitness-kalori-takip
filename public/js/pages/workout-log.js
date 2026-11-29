@@ -35,21 +35,41 @@ export async function render(root, ctx) {
   const recordByName = new Map((stats.records || []).map((r) => [r.name.toLocaleLowerCase('tr'), r]));
   const infoFor = (name, fallback = {}) => findInLibrary(lib, name) || { name, frames: fallback.frames || [], muscle: fallback.muscle || null, type: fallback.type || 'strength' };
 
-  function setsFor(name, count, plan = {}) {
+  const round25 = (v) => Math.round(v / 2.5) * 2.5;
+  /** Isınma setleri (warmup: true) + ana setler; değerler geçen seferden ya da programdan gelir */
+  function setsFor(name, count, plan = {}, warmups = 0) {
     const last = lastOf(name);
-    return Array.from({ length: Math.max(1, Math.min(30, count || 1)) }, (_, i) => {
+    const cardio = infoFor(name).type === 'cardio';
+    const work = Array.from({ length: Math.max(1, Math.min(30, count || 1)) }, (_, i) => {
       const prev = last?.sets?.[i] || last?.sets?.[last.sets.length - 1];
       return {
         reps: prev?.reps ?? firstNum(plan.reps),
         weight_kg: prev?.weight_kg ?? plan.weight_kg ?? null,
-        minutes: prev?.minutes ?? (infoFor(name).type === 'cardio' ? firstNum(plan.reps) : null),
+        minutes: prev?.minutes ?? (cardio ? firstNum(plan.reps) : null),
         km: prev?.km ?? null,
+        warmup: false,
         done: false,
       };
     });
+    const topWeight = work[0]?.weight_kg;
+    const nWarm = cardio ? 0 : Math.max(0, Math.min(10, warmups || 0));
+    const warm = Array.from({ length: nWarm }, (_, i) => {
+      const prev = last?.warmups?.[i];
+      const pct = nWarm === 1 ? 0.5 : 0.4 + (0.3 * i) / (nWarm - 1);
+      return {
+        reps: prev?.reps ?? [10, 6, 4, 3, 2][Math.min(i, 4)],
+        weight_kg: prev?.weight_kg ?? (topWeight ? round25(topWeight * pct) : null),
+        minutes: null,
+        km: null,
+        warmup: true,
+        done: false,
+      };
+    });
+    return [...warm, ...work];
   }
+  const targetText = (e) => `${e.warmup_sets ? `${e.warmup_sets} ısınma + ` : ''}${e.sets} × ${e.reps}`;
   const fromPlan = (e) => ({
-    name: e.name, target: `${e.sets} × ${e.reps}`, rest_sec: e.rest_sec ?? 90, note: e.note || '', sets: setsFor(e.name, e.sets, e),
+    name: e.name, target: targetText(e), target_reps: e.reps, note: e.note || '', sets: setsFor(e.name, e.sets, e, e.warmup_sets || 0),
   });
 
   // ── Taslağı belirle ──
@@ -62,7 +82,7 @@ export async function render(root, ctx) {
     draft = {
       started_at: null, date: session.date, duration_min: session.duration_min, notes: session.notes || '',
       program_id: session.program_id, program_name: session.program_name, day_name: session.day_name,
-      exercises: session.exercises.map((e) => ({ name: e.name, target: '', rest_sec: 90, note: e.note || '', sets: e.sets.map((s) => ({ ...s })) })),
+      exercises: session.exercises.map((e) => ({ name: e.name, target: '', note: e.note || '', sets: e.sets.map((s) => ({ ...s })) })),
     };
   } else if (ctx.params.program !== undefined || ctx.params.from) {
     const sameDay = existingDraft && !ctx.params.from && existingDraft.program_id === Number(ctx.params.program) && (existingDraft.day_index ?? 0) === (Number(ctx.params.day) || 0);
@@ -74,7 +94,7 @@ export async function render(root, ctx) {
       const { session } = await api(`/workouts/sessions/${Number(ctx.params.from)}`);
       draft = {
         started_at: Date.now(), date: todayStr(), notes: '', program_id: session.program_id, program_name: session.program_name, day_name: session.day_name,
-        exercises: session.exercises.map((e) => ({ name: e.name, target: '', rest_sec: 90, note: e.note || '', sets: e.sets.map((s) => ({ ...s, done: false })) })),
+        exercises: session.exercises.map((e) => ({ name: e.name, target: '', note: e.note || '', sets: e.sets.map((s) => ({ ...s, done: false })) })),
       };
     } else {
       const { program } = await api(`/workouts/programs/${Number(ctx.params.program)}`);
@@ -105,75 +125,52 @@ export async function render(root, ctx) {
 
   function totals() {
     let sets = 0;
+    let warm = 0;
     let vol = 0;
-    for (const e of draft.exercises) for (const s of e.sets) if (s.done) { sets++; if (s.reps && s.weight_kg) vol += s.reps * s.weight_kg; }
-    return { sets, vol };
+    for (const e of draft.exercises) {
+      for (const x of e.sets) {
+        if (!x.done) continue;
+        if (x.warmup) { warm++; continue; }
+        sets++;
+        if (x.reps && x.weight_kg) vol += x.reps * x.weight_kg;
+      }
+    }
+    return { sets, warm, vol, any: sets + warm };
   }
   function updateHead() {
     const t = totals();
-    doneEl.textContent = `${t.sets} set`;
+    doneEl.textContent = `${t.sets} set${t.warm ? ` +${t.warm} ısınma` : ''}`;
     volEl.textContent = `${fmt0(t.vol)} kg`;
     if (draft.started_at) clockEl.textContent = clock((Date.now() - draft.started_at) / 1000);
     else clockEl.textContent = draft.duration_min ? `${draft.duration_min} dk` : '—';
   }
 
-  // ── Dinlenme sayacı ──
-  let rest = null;
-  const restEl = h('div', { class: 'rest-timer', role: 'timer', 'aria-live': 'polite', hidden: true });
-  function stopRest() {
-    rest = null;
-    restEl.hidden = true;
-  }
-  function startRest(sec) {
-    if (!sec) return;
-    rest = { end: Date.now() + sec * 1000 };
-    restEl.hidden = false;
-    tickRest();
-  }
-  function tickRest() {
-    if (!rest) return;
-    const left = Math.ceil((rest.end - Date.now()) / 1000);
-    if (left <= 0) {
-      stopRest();
-      try { navigator.vibrate?.([200, 100, 200]); } catch { /* desteklenmiyor */ }
-      toast('Dinlenme bitti — sıradaki set!');
-      return;
-    }
-    restEl.replaceChildren(
-      icon('timer'),
-      h('div', {}, h('div', { class: 'lbl' }, 'Dinlenme'), h('div', { class: 't' }, clock(left))),
-      h('button', { class: 'btn btn-sm', type: 'button', onclick: () => { rest.end -= 15_000; tickRest(); } }, '−15'),
-      h('button', { class: 'btn btn-sm', type: 'button', onclick: () => { rest.end += 15_000; tickRest(); } }, '+15'),
-      h('button', { class: 'btn btn-sm', type: 'button', onclick: stopRest }, 'Atla'));
-  }
-
   // ── Hareket kartları ──
-  function setRow(ex, s, i, cardio) {
-    const last = lastOf(ex.name);
-    const prev = last?.sets?.[i];
-    const row = h('tr', { class: s.done ? 'done' : '' });
+  const repsHint = (ex) => firstNum(ex.target_reps ?? ex.target?.split('×')[1]);
+  function setRow(ex, s, label, prev, cardio) {
+    const row = h('tr', { class: [s.done ? 'done' : '', s.warmup ? 'warmup' : ''].join(' ').trim() || null });
     const inp = (key, { step = '1', max = 1000, placeholder = '' } = {}) => h('input', {
       type: 'number', inputmode: step === '1' ? 'numeric' : 'decimal', min: '0', max: String(max), step, value: s[key] ?? '', placeholder,
-      'aria-label': `${ex.name} ${i + 1}. set ${key === 'weight_kg' ? 'kilo' : key === 'reps' ? 'tekrar' : key === 'minutes' ? 'dakika' : 'kilometre'}`,
+      'aria-label': `${ex.name} ${label} ${key === 'weight_kg' ? 'kilo' : key === 'reps' ? 'tekrar' : key === 'minutes' ? 'dakika' : 'kilometre'}`,
       oninput: (e) => { s[key] = parseNum(e.target.value); persist(); updateHead(); },
     });
     const check = h('button', {
-      class: 'set-check', type: 'button', 'aria-pressed': String(Boolean(s.done)), 'aria-label': `${i + 1}. seti tamamla`,
+      class: 'set-check', type: 'button', 'aria-pressed': String(Boolean(s.done)), 'aria-label': `${label} tamamla`,
       onclick: () => {
         s.done = !s.done;
-        if (s.done && !cardio && s.reps == null) s.reps = firstNum(ex.target?.split('×')[1]) ?? null;
+        if (s.done && !cardio && s.reps == null && !s.warmup) s.reps = repsHint(ex) ?? null;
         row.classList.toggle('done', s.done);
         check.setAttribute('aria-pressed', String(s.done));
         persistNow();
         updateHead();
-        if (s.done) startRest(cardio ? 0 : ex.rest_sec ?? 90);
       },
     }, icon('check'));
+    const hint = repsHint(ex);
     row.append(
-      h('td', {}, i + 1),
+      h('td', { class: 'set-no' }, s.warmup ? h('span', { class: 'warm-tag', title: 'Isınma seti' }, label) : label),
       h('td', { class: 'prev' }, prev ? (cardio ? `${prev.minutes ?? '–'} dk` : `${prev.weight_kg != null ? fmt1(prev.weight_kg) : '–'} × ${prev.reps ?? '–'}`) : '–'),
       cardio ? h('td', {}, inp('minutes', { step: '0.5', max: 600 })) : h('td', {}, inp('weight_kg', { step: '0.5', placeholder: 'kg' })),
-      cardio ? h('td', {}, inp('km', { step: '0.1', max: 500 })) : h('td', {}, inp('reps', { placeholder: firstNum(ex.target?.split('×')[1]) != null ? String(firstNum(ex.target.split('×')[1])) : '' })),
+      cardio ? h('td', {}, inp('km', { step: '0.1', max: 500 })) : h('td', {}, inp('reps', { placeholder: !s.warmup && hint != null ? String(hint) : '' })),
       h('td', {}, check));
     return row;
   }
@@ -183,24 +180,25 @@ export async function render(root, ctx) {
     const cardio = info.type === 'cardio';
     const last = lastOf(ex.name);
     const rec = recordByName.get(ex.name.toLocaleLowerCase('tr'));
-    const tbody = h('tbody', {}, ex.sets.map((s, i) => setRow(ex, s, i, cardio)));
+    let wi = 0;
+    let ki = 0;
+    const rows = ex.sets.map((x) => (x.warmup
+      ? setRow(ex, x, `I${++wi}`, last?.warmups?.[wi - 1], cardio)
+      : setRow(ex, x, String(++ki), last?.sets?.[ki - 1], cardio)));
+    const fmtSet = (x) => (cardio ? `${x.minutes ?? '–'} dk` : `${x.weight_kg != null ? fmt1(x.weight_kg) : '–'}×${x.reps ?? '–'}`);
     return h('div', { class: 'card log-ex' },
       h('div', { class: 'log-ex-head' },
         h('button', { type: 'button', style: { border: 0, padding: 0, background: 'none', cursor: 'pointer' }, title: 'Hareketi göster', onclick: () => showExercise(info, { record: rec }) },
           exerciseAnim(info.frames, { size: 'sm', alt: ex.name })),
         h('div', { class: 'info' },
           h('b', {}, ex.name),
-          h('div', { class: 'meta' }, [
-            ex.target ? `Hedef ${ex.target}` : null,
-            !cardio && ex.rest_sec ? `${ex.rest_sec} sn dinlenme` : null,
-            ex.note || null,
-          ].filter(Boolean).join(' · ') || info.muscle || ''),
-          last ? h('div', { class: 'tiny muted', style: { marginTop: '2px' } }, `Geçen sefer (${new Intl.DateTimeFormat('tr-TR', { day: 'numeric', month: 'short', timeZone: 'UTC' }).format(new Date(`${last.date}T00:00:00Z`))}): `,
-            last.sets.map((s) => (cardio ? `${s.minutes ?? '–'} dk` : `${s.weight_kg != null ? fmt1(s.weight_kg) : '–'}×${s.reps ?? '–'}`)).join(', ')) : null),
+          h('div', { class: 'meta' }, [ex.target ? `Hedef ${ex.target}` : null, ex.note || null].filter(Boolean).join(' · ') || info.muscle || ''),
+          last && last.sets.length ? h('div', { class: 'tiny muted', style: { marginTop: '2px' } }, `Geçen sefer (${new Intl.DateTimeFormat('tr-TR', { day: 'numeric', month: 'short', timeZone: 'UTC' }).format(new Date(`${last.date}T00:00:00Z`))}): `,
+            last.sets.map(fmtSet).join(', ')) : null),
         h('button', {
           class: 'btn btn-icon btn-ghost btn-danger', type: 'button', title: 'Hareketi çıkar', 'aria-label': `${ex.name} çıkar`,
           onclick: async () => {
-            if (ex.sets.some((s) => s.done) && !(await confirmDialog(`${ex.name} ve girdiğin setler çıkarılsın mı?`, { okText: 'Çıkar', danger: true }))) return;
+            if (ex.sets.some((x) => x.done) && !(await confirmDialog(`${ex.name} ve girdiğin setler çıkarılsın mı?`, { okText: 'Çıkar', danger: true }))) return;
             draft.exercises.splice(ei, 1);
             persist();
             renderExercises();
@@ -208,17 +206,33 @@ export async function render(root, ctx) {
         }, icon('trash'))),
       h('table', { class: 'set-table' },
         h('thead', {}, h('tr', {}, h('th', {}, 'Set'), h('th', { class: 'prev' }, 'Önceki'), h('th', {}, cardio ? 'Dakika' : 'Kg'), h('th', {}, cardio ? 'Km' : 'Tekrar'), h('th', {}, h('span', { class: 'sr-only' }, 'Tamam'), icon('check')))),
-        tbody),
+        h('tbody', {}, rows)),
       h('div', { class: 'row', style: { marginTop: '8px' } },
-        h('button', {
-          class: 'btn btn-sm btn-soft', type: 'button',
+        cardio ? null : h('button', {
+          class: 'btn btn-sm', type: 'button', title: 'Ana setlerden önce, hafif ağırlıkla yapılan set',
           onclick: () => {
-            const lastSet = ex.sets[ex.sets.length - 1];
-            ex.sets.push({ reps: lastSet?.reps ?? null, weight_kg: lastSet?.weight_kg ?? null, minutes: lastSet?.minutes ?? null, km: null, done: false });
+            const warm = ex.sets.filter((x) => x.warmup);
+            const firstWork = ex.sets.find((x) => !x.warmup);
+            const base = warm[warm.length - 1];
+            ex.sets.splice(warm.length, 0, {
+              reps: base ? Math.max(1, (base.reps || 6) - 2) : 10,
+              weight_kg: base?.weight_kg != null ? base.weight_kg + 10 : firstWork?.weight_kg ? round25(firstWork.weight_kg * 0.5) : null,
+              minutes: null, km: null, warmup: true, done: false,
+            });
             persist();
             renderExercises();
           },
-        }, icon('plus'), 'Set ekle'),
+        }, icon('flame'), 'Isınma seti'),
+        h('button', {
+          class: 'btn btn-sm btn-soft', type: 'button',
+          onclick: () => {
+            const work = ex.sets.filter((x) => !x.warmup);
+            const lastSet = work[work.length - 1];
+            ex.sets.push({ reps: lastSet?.reps ?? null, weight_kg: lastSet?.weight_kg ?? null, minutes: lastSet?.minutes ?? null, km: null, warmup: false, done: false });
+            persist();
+            renderExercises();
+          },
+        }, icon('plus'), 'Ana set'),
         ex.sets.length > 1 ? h('button', {
           class: 'btn btn-sm btn-ghost', type: 'button',
           onclick: () => { ex.sets.pop(); persist(); renderExercises(); },
@@ -234,7 +248,7 @@ export async function render(root, ctx) {
         class: 'btn btn-block btn-lg', type: 'button', style: { marginTop: '12px', borderStyle: 'dashed' },
         onclick: () => pickExercise((picked) => {
           const info = infoFor(picked.name, picked);
-          draft.exercises.push({ name: picked.name, target: '', rest_sec: info.type === 'cardio' ? 0 : 90, note: '', sets: setsFor(picked.name, info.type === 'cardio' ? 1 : 3) });
+          draft.exercises.push({ name: picked.name, target: '', note: '', sets: setsFor(picked.name, info.type === 'cardio' ? 1 : 3) });
           persist();
           renderExercises();
           setTimeout(() => exWrap.children[draft.exercises.length - 1]?.scrollIntoView({ behavior: 'smooth', block: 'center' }), 50);
@@ -246,7 +260,7 @@ export async function render(root, ctx) {
   // ── Bitir / kaydet ──
   finishBtn.addEventListener('click', () => {
     const t = totals();
-    if (!t.sets) {
+    if (!t.any) {
       toast('Kaydetmek için en az bir seti ✓ ile işaretle.', 'error');
       return;
     }
@@ -280,7 +294,6 @@ export async function render(root, ctx) {
           : await api('/workouts/sessions', { method: 'POST', body: payload });
         close();
         if (!editId) clearDraft();
-        stopRest();
         if (res.records?.length) {
           toast(`Yeni rekor: ${res.records.map((r) => `${r.name} ${fmt1(r.weight_kg)} kg × ${r.reps}`).join(', ')} 🏆`);
         } else {
@@ -307,7 +320,6 @@ export async function render(root, ctx) {
       }
       if (totals().sets && !(await confirmDialog('Bu antrenman kaydedilmeden silinsin mi?', { okText: 'Sil', danger: true }))) return;
       clearDraft();
-      stopRest();
       ctx.navigate('/antrenman');
     },
   }, editId ? 'Vazgeç' : 'İptal');
@@ -325,12 +337,10 @@ export async function render(root, ctx) {
       h('div', { style: { borderLeft: '1px solid var(--border)', paddingLeft: '12px' } }, h('div', { class: 'lbl' }, 'Hacim'), volEl),
       h('span', { class: 'spacer' }),
       h('div', { class: 'actions' }, cancelBtn, finishBtn)),
-    exWrap,
-    restEl));
+    exWrap));
 
   const timer = setInterval(() => {
     updateHead();
-    tickRest();
   }, 1000);
   // sayfa yenilenir/kapanırsa son hâli kaydet
   const onHide = () => { if (readDraft()) persistNow(); };

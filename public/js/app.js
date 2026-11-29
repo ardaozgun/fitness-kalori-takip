@@ -17,16 +17,19 @@ import * as friendsPage from './pages/friends.js';
 import * as friendPage from './pages/friend.js';
 import * as chatPage from './pages/chat.js';
 import * as morePage from './pages/more.js';
+import * as stepsPage from './pages/steps.js';
+import * as photosPage from './pages/progress-photos.js';
+import * as periodPage from './pages/period-report.js';
 
 const NAV_ITEMS = {
   panel: { path: '/panel', label: 'Panel', ico: 'layout-dashboard' },
-  kalori: { path: '/ekle', label: 'Kalori', ico: 'utensils', fab: true, match: ['/ekle', '/menuler'] },
+  kalori: { path: '/ekle', label: 'Kalori', ico: 'utensils', fab: true, match: ['/ekle', '/menuler', '/donem'] },
   antrenman: { path: '/antrenman', label: 'Antrenman', ico: 'dumbbell', match: ['/antrenman', '/antrenman/program', '/antrenman/basla', '/antrenman/kayit'] },
   arkadaslar: { path: '/arkadaslar', label: 'Arkadaşlar', ico: 'users', match: ['/arkadaslar', '/arkadas'], count: 'pending_requests' },
-  vucut: { path: '/vucut', label: 'Vücut', ico: 'scale' },
+  vucut: { path: '/vucut', label: 'Vücut', ico: 'scale', match: ['/vucut', '/form', '/adim'] },
   analiz: { path: '/analiz', label: 'Analiz', ico: 'chart-line' },
   yonetim: { path: '/yonetim', label: 'Yönetim', ico: 'shield' },
-  daha: { path: '/daha', label: 'Daha', ico: 'ellipsis', match: ['/daha', '/vucut', '/analiz', '/profil', '/yonetim', '/sohbet'] },
+  daha: { path: '/daha', label: 'Daha', ico: 'ellipsis', match: ['/daha', '/vucut', '/form', '/adim', '/analiz', '/profil', '/yonetim', '/sohbet'] },
 };
 const NAV = ['panel', 'kalori', 'antrenman', 'arkadaslar', 'vucut', 'analiz'];
 // telefonda: Kalori ortadaki büyük düğme; Vücut, Analiz, Menülerim, Profil "Daha" altında
@@ -48,6 +51,9 @@ const ROUTES = {
   '/daha': { page: morePage, title: 'Daha fazla' },
   '/yonetim': { page: adminPage, title: 'Yönetim' },
   '/vucut': { page: bodyPage, title: 'Vücut Ölçümleri' },
+  '/form': { page: photosPage, title: 'Form fotoğrafları' },
+  '/adim': { page: stepsPage, title: 'Adım' },
+  '/donem': { page: periodPage, title: 'Dönem analizi' },
   '/analiz': { page: analyticsPage, title: 'Analizler' },
   '/profil': { page: profilePage, title: 'Profil' },
 };

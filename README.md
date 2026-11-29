@@ -5,14 +5,15 @@ Antrenman, kalori, makro, kilo ve vücut yağ oranı takip uygulaması. Arkadaş
 ## Özellikler
 
 - **Antrenman:**
-  - **Programlarım:** kendi programını oluştur. Programa ad ve açıklama verirsin, en fazla 7 gün eklersin. Her harekete set, tekrar, kilo, dinlenme süresi ve not yazarsın. Hareketlerin sırasını değiştirebilirsin.
+  - **Programlarım:** kendi programını oluştur. Programa ad ve açıklama verirsin, en fazla 7 gün eklersin. Her harekete **ısınma seti**, **ana set**, tekrar, kilo ve not yazarsın. Hareketlerin sırasını değiştirebilirsin.
+  - **Haftalık plan:** her güne bir antrenman (ör. Pzt İtiş, Sal Çekiş, Çar Bacak) ya da dinlenme seç. "Hızlı doldur" programı haftaya otomatik yayar. Bu haftanın günleri yapıldı / kaçırıldı / bugün / planlı olarak görünür. Panelde "Bugünün antrenmanı" çıkar.
   - **Hazır programlar:** Tam vücut, İtiş/Çekiş/Bacak, Üst/Alt, Evde ağırlıksız ve Kardiyo. Tek dokunuşla programlarına eklenir ve istediğin gibi düzenlenir.
   - **Hareket kütüphanesi:** 100'den fazla hareket var. Her hareketin **mini animasyonu** (başlangıç ve bitiş pozisyonu sırayla oynar), kas grubu, ekipmanı ve Türkçe ipucu gösterilir. Yazım hatalı arama da çalışır ("benc pres" → Bench Press). Listede olmayan bir hareketi kendi adıyla ekleyebilirsin.
   - **Antrenman kaydı:**
     - Bir program gününden "Başla"ya bas ya da serbest antrenman aç.
     - Her seti kilo ve tekrarla gir, ✓ ile işaretle. Kardiyoda dakika ve km girilir.
+    - **Isınma setleri** (I1, I2…) ayrı görünür; hacme ve rekorlara katılmaz.
     - "Geçen sefer" değerleri otomatik dolar.
-    - Set bitince **dinlenme sayacı** başlar (±15 sn, atla); telefon titrer.
     - Geçen süre ve toplam hacim üstte görünür.
     - Sayfa yenilense ya da kapansa bile devam eden antrenman kaybolmaz.
   - **İlerleme:**
@@ -20,6 +21,20 @@ Antrenman, kalori, makro, kilo ve vücut yağ oranı takip uygulaması. Arkadaş
     - geçmiş antrenmanlar (detay, düzenle, tekrarla, sil)
     - **kişisel rekorlar** (en iyi set ve tahmini 1 tekrar maksimum)
     - yeni rekor kırınca bildirim
+- **Forma girme dönemi (Kalori sayfası):**
+  - Kalori sayfası normalde kapalıdır; yerinde **"Forma girmeye hazırım"** düğmesi durur.
+  - Basınca süre seçilir: 1–12 hafta ya da istenen gün sayısı.
+  - Dönem boyunca Kalori sayfası açıktır ve üstte "2 haftalık dönem · 6. gün / 14" ilerlemesi görünür. Dönem erken de bitirilebilir.
+  - Süre bitince sayfa kapanır ve **dönem analizi** gelir:
+    - puan ve kısa yorumlar
+    - kayıt düzeni, ortalama kalori ve protein, hedefte geçen günler
+    - kilo ve yağ oranı değişimi
+    - antrenman sayısı ve hacmi, ortalama adım
+    - önce/sonra form fotoğrafı
+  - Geçmiş dönemlerin analizleri saklanır.
+- **Adım:** günlük adımı elle gir (telefonun ya da saatinin gösterdiği sayı), hızlı ekle (+1.000 gibi) ve hedef belirle. Yaklaşık km ve kalori hesaplanır; 30 günlük grafik gösterilir. Antrenman paylaşımı açıksa arkadaşların bugünkü adımını görür.
+- **Form fotoğrafları:** ön, yan ve arka pozlarda güncel form fotoğrafı yükle. Fotoğraflar tarih sırasıyla görünür, o günkü kilo otomatik eklenir. **Önce / sonra** karşılaştırması yapılabilir. Fotoğraflar tarayıcıda küçültülür ve **yalnızca sahibine görünür**: arkadaşlar ve yönetici göremez, yönetici sadece sayısını görür.
+- **Telegram botu (yakında):** Profil ve Daha sayfasında tanıtım kartı var. Planlanan özellikler: yemek yazarak ekleme, kayıtlı menülerden ekleme, "bugünkü programım" ve hatırlatmalar.
 - **Arkadaşlar:**
   - Arkadaşını **üye numarasıyla** (#003) ya da e-postasıyla ekle. İstekler kabul edilebilir, reddedilebilir ya da iptal edilebilir. Karşılıklı istek gönderilirse doğrudan arkadaş olursunuz.
   - **Arkadaş akışı:** arkadaşların son 14 günde yaptığı antrenmanlar.
@@ -165,7 +180,9 @@ server.js              → giriş noktası (yerelde sunucuyu başlatır, Vercel'
 vercel.json            → Vercel güvenlik başlıkları
 src/
   create-app.js        → Express API (kimlik doğrulama, kayıtlar, ölçümler, analiz, fotoğraf, yönetim)
-  fitness-social.js    → antrenman programları/kayıtları/rekorlar, arkadaşlar, gizlilik ve sohbet API'si
+  fitness-social.js    → antrenman programları/kayıtları/rekorlar, haftalık plan, arkadaşlar, gizlilik ve sohbet API'si
+  tracking.js          → adım takibi ve form fotoğrafları
+  periods.js           → forma girme dönemi ve dönem analizi
   exercises-data.js    → hareket kütüphanesi (Türkçe adlar, eş anlamlılar, ipuçları) ve hazır programlar
   exercise-images.js   → hangi harekete hangi görsel karelerinin ait olduğu
   auth.js              → scrypt şifre özeti, oturum çerezi, deneme sınırı

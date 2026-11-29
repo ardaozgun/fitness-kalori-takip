@@ -36,7 +36,7 @@ export async function render(root, ctx) {
       h('div', { class: 'stat' }, h('div', { class: 'label' }, 'Hacim'), h('div', { class: 'value' }, fmt0(s.volume_kg), h('small', {}, ' kg')))),
     s.notes ? h('div', { class: 'card', style: { marginBottom: '16px' } }, h('div', { class: 'section-title' }, 'Notlar'), h('p', { style: { whiteSpace: 'pre-wrap' } }, s.notes)) : null,
     h('div', { class: 'grid grid-2' }, s.exercises.map((e) => {
-      const vol = e.sets.reduce((t, x) => t + (x.done && x.reps && x.weight_kg ? x.reps * x.weight_kg : 0), 0);
+      const vol = e.sets.reduce((t, x) => t + (x.done && !x.warmup && x.reps && x.weight_kg ? x.reps * x.weight_kg : 0), 0);
       return h('div', { class: 'card' },
         h('div', { class: 'log-ex-head' },
           h('button', { type: 'button', style: { border: 0, padding: 0, background: 'none', cursor: 'pointer' }, onclick: () => showExercise(e), title: 'Hareketi göster' },
@@ -44,8 +44,12 @@ export async function render(root, ctx) {
           h('div', { class: 'info' }, h('b', {}, e.name), h('div', { class: 'meta' }, [e.muscle, vol ? `${fmt0(vol)} kg hacim` : null].filter(Boolean).join(' · ')))),
         h('table', {},
           h('thead', {}, h('tr', {}, h('th', {}, 'Set'), h('th', { class: 'num' }, isCardio(e) ? 'Dakika' : 'Kg'), h('th', { class: 'num' }, isCardio(e) ? 'Km' : 'Tekrar'))),
-          h('tbody', {}, e.sets.map((x, i) => h('tr', {},
-            h('td', {}, i + 1),
+          h('tbody', {}, (() => {
+            let wi = 0;
+            let ki = 0;
+            return e.sets.map((x) => ({ x, label: x.warmup ? `Isınma ${++wi}` : String(++ki) }));
+          })().map(({ x, label }) => h('tr', { class: x.warmup ? 'muted' : null },
+            h('td', {}, label),
             h('td', { class: 'num' }, isCardio(e) ? (x.minutes != null ? fmt1(x.minutes) : '–') : (x.weight_kg != null ? fmt1(x.weight_kg) : '–')),
             h('td', { class: 'num' }, isCardio(e) ? (x.km != null ? fmt1(x.km) : '–') : (x.reps ?? '–')))))));
     })));

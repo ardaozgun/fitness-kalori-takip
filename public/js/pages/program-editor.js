@@ -43,11 +43,11 @@ export async function render(root, ctx) {
         h('div', { class: 'ex-name' }, ex.name),
         h('div', { class: 'tiny muted' }, [info.muscle, info.equipment].filter(Boolean).join(' · ') || 'Kendi hareketin'),
         h('div', { class: 'fields' },
-          numInput(ex.sets, { label: 'Set', min: 1, max: 20, onChange: (v) => { ex.sets = v; } }),
+          cardio ? null : numInput(ex.warmup_sets ?? 0, { label: 'Isınma seti', min: 0, max: 10, placeholder: '0', onChange: (v) => { ex.warmup_sets = v ?? 0; } }),
+          numInput(ex.sets, { label: cardio ? 'Set' : 'Ana set', min: 1, max: 20, onChange: (v) => { ex.sets = v; } }),
           h('label', { class: 'field' }, cardio ? 'Süre / tekrar' : 'Tekrar',
             h('input', { value: ex.reps ?? '', maxlength: '40', placeholder: cardio ? '20 dk' : '8-12', oninput: (e) => { ex.reps = e.target.value; markDirty(); } })),
-          numInput(ex.weight_kg, { label: 'Kilo (kg)', min: 0, max: 1000, step: '0.5', placeholder: '—', onChange: (v) => { ex.weight_kg = v; } }),
-          numInput(ex.rest_sec, { label: 'Dinlenme (sn)', min: 0, max: 900, step: '15', placeholder: '90', onChange: (v) => { ex.rest_sec = v; } })),
+          numInput(ex.weight_kg, { label: 'Kilo (kg)', min: 0, max: 1000, step: '0.5', placeholder: '—', onChange: (v) => { ex.weight_kg = v; } })),
         h('input', { value: ex.note || '', maxlength: '200', placeholder: 'Not (isteğe bağlı): tempo, tutuş, süper set…', style: { marginTop: '8px', height: '36px', fontSize: '0.88rem' }, oninput: (e) => { ex.note = e.target.value; markDirty(); } })),
       h('div', { class: 'ord' },
         h('button', { class: 'btn btn-icon btn-sm btn-ghost', type: 'button', title: 'Yukarı taşı', 'aria-label': `${ex.name} yukarı`, disabled: i === 0, onclick: () => move(-1) }, icon('arrow-up')),
@@ -74,7 +74,7 @@ export async function render(root, ctx) {
       h('button', {
         class: 'btn btn-soft btn-block', type: 'button', style: { marginTop: '10px' },
         onclick: () => pickExercise((picked) => {
-          day.exercises.push({ name: picked.name, sets: 3, reps: picked.type === 'cardio' ? '20 dk' : '10', weight_kg: null, rest_sec: picked.type === 'cardio' ? 0 : 90, note: '' });
+          day.exercises.push({ name: picked.name, warmup_sets: 0, sets: 3, reps: picked.type === 'cardio' ? '20 dk' : '10', weight_kg: null, note: '' });
           markDirty();
           renderDays();
         }, { title: `${day.name}: hareket ekle` }),
@@ -111,7 +111,7 @@ export async function render(root, ctx) {
     h('a', { class: 'back-link', href: '#/antrenman' }, icon('arrow-left'), 'Antrenman'),
     h('div', { class: 'page-head' },
       h('div', {}, h('h1', {}, existing ? 'Programı düzenle' : 'Yeni program'),
-        h('p', { class: 'muted' }, 'Günleri ve hareketleri ekle; her hareket için set, tekrar, kilo ve dinlenme süresini yaz.')),
+        h('p', { class: 'muted' }, 'Günleri ve hareketleri ekle; her hareket için ısınma seti, ana set, tekrar ve kiloyu yaz.')),
       existing ? h('button', {
         class: 'btn btn-danger', type: 'button',
         onclick: async () => {

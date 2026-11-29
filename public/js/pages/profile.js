@@ -3,6 +3,7 @@ import {
   h, mount, field, segmented, fmt0, fmt1, toast, errorToast, confirmDialog, parseNum, stat, alertBox, todayStr, formDialog, memberNo, formatPhone,
   icon, iconTile, avatar,
 } from '../ui.js';
+import { telegramCard } from '../components/telegram.js';
 
 const MACRO_PRESETS = [
   { label: 'Dengeli', p: 30, c: 40, f: 30 },
@@ -216,6 +217,7 @@ export async function render(root, ctx) {
         form,
         privacyCard,
         themeCard,
+        telegramCard(),
         foodsCard,
         accountCard));
     if (ctx.params.bolum === 'gizlilik') setTimeout(() => privacyCard?.scrollIntoView({ behavior: 'smooth', block: 'start' }), 60);
