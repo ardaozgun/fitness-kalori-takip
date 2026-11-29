@@ -112,9 +112,13 @@ export function createAddPanel(ctx, {
 }) {
   const isMenu = mode === 'menu';
   const mealInfo = MEALS.find((m) => m.key === meal) || MEALS[0];
+  // Fotoğraftan tanıma yapay zeka (ücretli API) ister; anahtar yokken "Yakında" olarak sona alınır
+  const photoSoon = !ctx.aiEnabled;
   const TABS = isMenu
     ? [['text', '✍️ Yazarak'], ['search', '🔍 Ara']]
-    : [['photo', '📷 Fotoğraf'], ['text', '✍️ Yazarak'], ['search', '🔍 Ara'], ['menus', '⭐ Menülerim']];
+    : photoSoon
+      ? [['text', '✍️ Yazarak'], ['search', '🔍 Ara'], ['menus', '⭐ Menülerim'], ['photo', '📷 Yakında']]
+      : [['photo', '📷 Fotoğraf'], ['text', '✍️ Yazarak'], ['search', '🔍 Ara'], ['menus', '⭐ Menülerim']];
   const state = {
     date,
     meal: mealInfo.key,
@@ -467,11 +471,19 @@ export function createAddPanel(ctx, {
   }
 
   function renderPhotoPane() {
-    const parts = [];
-    if (!ctx.aiEnabled) {
-      parts.push(alertBox('warn', 'ℹ️', h('b', {}, 'Otomatik fotoğraf tanıma kapalı. '),
-        'Yöneticinin sunucuda ANTHROPIC_API_KEY ayarlaması gerekiyor. Yine de fotoğraf çekip yiyecekleri yazarak ekleyebilirsin; fotoğraf günlüğüne kaydedilir.'));
+    if (photoSoon) {
+      const go = (tab) => () => { state.tab = tab; renderTabs(); };
+      photoPane.replaceChildren(h('div', { class: 'soon-card' },
+        h('div', { class: 'big', 'aria-hidden': 'true' }, '📷'),
+        h('span', { class: 'badge info' }, 'Yakında'),
+        h('h3', {}, 'Fotoğraftan kalori hesaplama yakında geliyor'),
+        h('p', { class: 'small muted' }, 'Tabağının fotoğrafını çektiğinde yiyecekler ve gramajları otomatik bulunacak. Şimdilik yediklerini yazarak, arayarak ya da kayıtlı menülerinden ekleyebilirsin.'),
+        h('div', { class: 'row', style: { justifyContent: 'center' } },
+          h('button', { class: 'btn btn-primary btn-sm', type: 'button', onclick: go('text') }, '✍️ Yazarak ekle'),
+          h('button', { class: 'btn btn-sm', type: 'button', onclick: go('menus') }, '⭐ Menülerim'))));
+      return;
     }
+    const parts = [];
     if (state.stream) {
       const video = h('video', { autoplay: true, playsinline: true, muted: true });
       video.srcObject = state.stream;

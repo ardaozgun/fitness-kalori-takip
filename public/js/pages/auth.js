@@ -56,7 +56,9 @@ export async function render(root, ctx) {
           h('button', { type: 'button', class: isRegister ? 'active' : '', onclick: () => ctx.navigate('/kayit') }, 'Kayıt ol')),
         form),
       h('div', { class: 'auth-features' },
-        h('div', {}, '📷', h('span', {}, 'Tabağının fotoğrafını çek, yapay zeka yemekleri ve gramajı tahmin etsin.')),
+        h('div', {}, '📷', h('span', {}, ctx.aiEnabled
+          ? 'Tabağının fotoğrafını çek, yapay zeka yemekleri ve gramajı tahmin etsin.'
+          : 'Yakında: tabağının fotoğrafını çek, yemekler ve gramajlar otomatik bulunsun.')),
         h('div', {}, '✍️', h('span', {}, '"2 dilim rkmek" yazsan bile ekmek olduğunu anlar.')),
         h('div', {}, '📊', h('span', {}, 'Kilo, yağ oranı ve kalori trendlerini detaylı analizlerle izle.')),
         h('div', {}, '📱', h('span', {}, 'Telefonda ve bilgisayarda aynı e-posta ve şifreyle gir; kayıtların ikisinde de görünür.')),

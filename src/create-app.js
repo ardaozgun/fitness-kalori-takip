@@ -615,7 +615,7 @@ export function createApp({ app = express(), db: dbSource, ai, loginRequired = t
   app.get('/api/ai/status', (_req, res) => res.json({ enabled: ai.enabled, model: ai.enabled ? ai.model : null }));
 
   app.post('/api/ai/photo', async (req, res) => {
-    if (!ai.enabled) throw new HttpError(503, 'Fotoğraf analizi için sunucuda ANTHROPIC_API_KEY tanımlanmalı. Şimdilik yiyecekleri yazarak ekleyebilirsin.');
+    if (!ai.enabled) throw new HttpError(503, 'Fotoğraftan kalori hesaplama yakında geliyor. Şimdilik yiyeceklerini yazarak ekleyebilirsin.');
     const match = IMAGE_DATA_URL_RE.exec(String(req.body?.image || ''));
     if (!match) throw bad('Geçerli bir fotoğraf gönderin (JPEG, PNG veya WebP).');
     const [, mediaType, data] = match;

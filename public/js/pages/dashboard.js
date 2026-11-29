@@ -68,7 +68,10 @@ export async function render(root, ctx) {
 
   const quick = h('div', { class: 'card' },
     h('div', { class: 'quick-actions' },
-      h('a', { href: '#/ekle?tab=photo' }, h('span', { class: 'ico' }, '📷'), 'Fotoğrafla ekle'),
+      ctx.aiEnabled
+        ? h('a', { href: '#/ekle?tab=photo' }, h('span', { class: 'ico' }, '📷'), 'Fotoğrafla ekle')
+        : h('div', { class: 'soon', 'aria-disabled': 'true', title: 'Fotoğraftan kalori hesaplama yakında' },
+          h('span', { class: 'ico' }, '📷'), 'Fotoğrafla ekle', h('span', { class: 'badge info' }, 'Yakında')),
       h('a', { href: '#/ekle?tab=text' }, h('span', { class: 'ico' }, '✍️'), 'Yazarak ekle'),
       h('a', { href: '#/vucut' }, h('span', { class: 'ico' }, '⚖️'), 'Kilo / yağ gir')));
 

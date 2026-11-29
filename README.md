@@ -37,7 +37,7 @@ Vercel'de sunucunun diski kalıcı değildir. Kullanıcı hesapları ve kayıtla
    - Bölge sorulursa **Washington, D.C. (iad1)** gibi ABD Doğu'yu seç; Vercel sunucusu da varsayılan olarak oradadır.
    - Oluşturduktan sonra projeye **Connect** et.
    - Bu adım `POSTGRES_URL` dahil gerekli değişkenleri otomatik ekler.
-3. **Fotoğraf analizi (isteğe bağlı):** **Settings → Environment Variables** → `ANTHROPIC_API_KEY` ekle.
+3. **Fotoğraf analizi (isteğe bağlı, ücretli):** **Settings → Environment Variables** → `ANTHROPIC_API_KEY` ekle. Eklenmezse yapay zekaya hiç istek gönderilmez ve fotoğraf bölümü sitede **"Yakında"** olarak görünür.
 4. **Yeniden yayınla:** **Deployments** → en üstteki yayın → **⋯** → **Redeploy**.
 5. `https://<proje-adın>.vercel.app` adresini aç ve **Kayıt ol**. Telefondan aynı adrese girip aynı e-posta ve şifreyle **Giriş yap**.
 
