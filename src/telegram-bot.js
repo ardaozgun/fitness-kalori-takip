@@ -10,6 +10,12 @@ import crypto from 'node:crypto';
 import { addDays } from './analytics.js';
 
 const sha256 = (v) => crypto.createHash('sha256').update(v).digest('hex');
+/** Sabit zamanlı metin karşılaştırması (gizli anahtarlar için; uzunluk farkını da sızdırmaz) */
+const secretEquals = (a, b) => {
+  const x = sha256(String(a ?? ''));
+  const y = sha256(String(b ?? ''));
+  return crypto.timingSafeEqual(Buffer.from(x), Buffer.from(y));
+};
 const LINK_TTL_MS = 15 * 60_000;
 const ASK_TTL_MS = 2 * 60 * 60_000; // kilo/yemek sorusunun cevabı 2 saat beklenir
 const PENDING_TTL_MS = 24 * 60 * 60_000; // yemek önizlemesi düğmeleri 24 saat geçerli
@@ -710,7 +716,7 @@ export function registerTelegramRoutes(app, h) {
   // Telegram buraya mesaj gönderir (giriş gerektirmez; gizli başlıkla doğrulanır)
   app.post('/api/telegram/webhook', async (req, res) => {
     if (!telegram.enabled) return res.status(404).json({ error: 'Bulunamadı.' });
-    if (!webhookSecret || req.get('x-telegram-bot-api-secret-token') !== webhookSecret) return res.status(401).json({ error: 'Yetkisiz.' });
+    if (!webhookSecret || !secretEquals(req.get('x-telegram-bot-api-secret-token'), webhookSecret)) return res.status(401).json({ error: 'Yetkisiz.' });
     try {
       await handleUpdate(req.body);
     } catch (err) {
@@ -729,7 +735,7 @@ export function registerTelegramRoutes(app, h) {
   }
 
   app.get('/api/telegram/cron', async (req, res) => {
-    if (!cronSecret || req.get('authorization') !== `Bearer ${cronSecret}`) return res.status(401).json({ error: 'Yetkisiz.' });
+    if (!cronSecret || !secretEquals(req.get('authorization'), `Bearer ${cronSecret}`)) return res.status(401).json({ error: 'Yetkisiz.' });
     if (!telegram.enabled) return res.json({ skipped: 'Telegram kapalı' });
     res.json(await nightlyAsk());
   });
