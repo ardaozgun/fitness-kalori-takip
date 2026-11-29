@@ -360,8 +360,8 @@ async function openPostgres(cfg) {
   pg.types.setTypeParser(20, (v) => Number(v));
   pg.types.setTypeParser(1700, (v) => Number(v));
 
-  if (/\[?YOUR[-_]PASSWORD\]?/i.test(cfg.url)) {
-    throw new Error('Veritabanı adresinde [YOUR-PASSWORD] kısmını Supabase veritabanı şifrenle değiştirmelisin (köşeli parantezler olmadan).');
+  if (/\[?YOUR[-_](DATABASE[-_])?PASSWORD\]?/i.test(cfg.url)) {
+    throw new Error('Veritabanı adresinde [YOUR-PASSWORD] / [YOUR-DATABASE-PASSWORD] kısmını Supabase veritabanı şifrenle değiştirmelisin (köşeli parantezler olmadan).');
   }
   let url;
   try {
