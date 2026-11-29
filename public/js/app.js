@@ -4,6 +4,7 @@ import { destroyCharts } from './charts.js';
 import * as authPage from './pages/auth.js';
 import * as dashboardPage from './pages/dashboard.js';
 import * as mealsPage from './pages/meals.js';
+import * as menusPage from './pages/menus.js';
 import * as bodyPage from './pages/body.js';
 import * as analyticsPage from './pages/analytics.js';
 import * as profilePage from './pages/profile.js';
@@ -11,19 +12,21 @@ import * as profilePage from './pages/profile.js';
 const NAV_ITEMS = {
   panel: { path: '/panel', label: 'Panel', ico: '🏠' },
   kalori: { path: '/ekle', label: 'Kalori', ico: '🍽️', fab: true },
+  menuler: { path: '/menuler', label: 'Menülerim', short: 'Menüler', ico: '⭐' },
   vucut: { path: '/vucut', label: 'Vücut', ico: '⚖️' },
   analiz: { path: '/analiz', label: 'Analiz', ico: '📊' },
   profil: { path: '/profil', label: 'Profil', ico: '👤' },
 };
-const NAV = ['panel', 'kalori', 'vucut', 'analiz'].map((k) => NAV_ITEMS[k]);
-// mobilde Kalori ortadaki büyük düğme
-const MOBILE_NAV = ['panel', 'vucut', 'kalori', 'analiz', 'profil'].map((k) => NAV_ITEMS[k]);
+const NAV = ['panel', 'kalori', 'menuler', 'vucut', 'analiz'].map((k) => NAV_ITEMS[k]);
+// mobilde Kalori ortadaki büyük düğme; Profil'e sağ üstteki yuvarlak simgeden girilir
+const MOBILE_NAV = ['panel', 'menuler', 'kalori', 'vucut', 'analiz'].map((k) => NAV_ITEMS[k]);
 
 const ROUTES = {
   '/giris': { page: authPage, public: true, title: 'Giriş' },
   '/kayit': { page: authPage, public: true, title: 'Kayıt ol' },
   '/panel': { page: dashboardPage, title: 'Panel' },
   '/ekle': { page: mealsPage, title: 'Kalori' },
+  '/menuler': { page: menusPage, title: 'Menülerim' },
   '/vucut': { page: bodyPage, title: 'Vücut Ölçümleri' },
   '/analiz': { page: analyticsPage, title: 'Analizler' },
   '/profil': { page: profilePage, title: 'Profil' },

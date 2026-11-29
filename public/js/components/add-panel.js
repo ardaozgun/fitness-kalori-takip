@@ -99,46 +99,67 @@ function portionLabelOf(item) {
 /* ──────────────────────────── Ekleme paneli ─────────────────────────── */
 
 /**
- * Bir öğüne yiyecek ekleme paneli (fotoğraf / yazarak / ara + düzenlenebilir liste).
+ * Yiyecek ekleme paneli (fotoğraf / yazarak / ara / menülerim + düzenlenebilir liste).
+ *  - mode 'meal': seçilen güne ve bölüme (Sabah, Öğlen…) kaydeder
+ *  - mode 'menu': malzemelerden kayıtlı bir menü oluşturur ya da düzenler
  * @param {object} ctx sayfa bağlamı (aiEnabled)
- * @param {{date: string, meal: string, tab?: string, onSaved: (day: object) => void, onCancel: () => void}} opts
+ * @param {{mode?: 'meal'|'menu', date?: string, meal?: string, tab?: string, menu?: object, presetMenuId?: number,
+ *   onSaved?: (day: object) => void, onMenuSaved?: (menu: object) => void, onCancel: () => void}} opts
  * @returns {{el: HTMLElement, destroy: () => void}}
  */
-export function createAddPanel(ctx, { date, meal, tab, onSaved, onCancel }) {
+export function createAddPanel(ctx, {
+  mode = 'meal', date, meal, tab, menu = null, presetMenuId = null, onSaved, onMenuSaved, onCancel,
+}) {
+  const isMenu = mode === 'menu';
   const mealInfo = MEALS.find((m) => m.key === meal) || MEALS[0];
+  const TABS = isMenu
+    ? [['text', '✍️ Yazarak'], ['search', '🔍 Ara']]
+    : [['photo', '📷 Fotoğraf'], ['text', '✍️ Yazarak'], ['search', '🔍 Ara'], ['menus', '⭐ Menülerim']];
   const state = {
     date,
     meal: mealInfo.key,
-    tab: ['photo', 'text', 'search'].includes(tab) ? tab : 'text',
+    tab: TABS.some(([k]) => k === tab) ? tab : presetMenuId ? 'menus' : 'text',
     cart: [],
     photo: null, // { full, thumb }
     stream: null,
   };
+  const menuNameInput = h('input', { value: menu?.name || '', placeholder: 'Menünün adı (ör. Yulaflı kahvaltı)', maxlength: '60', 'aria-label': 'Menü adı' });
 
   /* ── sepet ── */
   const cartList = h('div', { class: 'cart' });
   const cartTotal = h('div');
-  const saveBtn = h('button', { class: 'btn btn-primary btn-lg', type: 'button', onclick: save }, `✓ ${mealInfo.label} bölümüne kaydet`);
+  const saveBtn = h('button', { class: 'btn btn-primary btn-lg', type: 'button', onclick: save },
+    isMenu ? '💾 Menüyü kaydet' : `✓ ${mealInfo.label} bölümüne kaydet`);
+  const saveAsMenuBtn = isMenu ? null : h('button', {
+    class: 'btn btn-sm', type: 'button', title: 'Bu listeyi bir dahaki sefere tek dokunuşla eklemek için kaydet', onclick: () => saveCartAsMenu(),
+  }, '⭐ Menü olarak kaydet');
   const cartCard = h('div', { class: 'add-cart' },
-    h('div', { class: 'card-head' }, h('h3', {}, 'Eklenecekler'),
-      h('button', { class: 'btn btn-sm btn-ghost', type: 'button', onclick: () => { state.cart = []; renderCart(); } }, 'Temizle')),
+    h('div', { class: 'card-head' }, h('h3', {}, isMenu ? 'Malzemeler' : 'Eklenecekler'),
+      h('div', { class: 'row', style: { gap: '6px' } },
+        saveAsMenuBtn,
+        h('button', { class: 'btn btn-sm btn-ghost', type: 'button', onclick: () => { state.cart = []; renderCart(); } }, 'Temizle'))),
     cartList,
     h('div', { class: 'sticky-save', style: { marginTop: '12px' } }, cartTotal));
 
-  function addItems(items) {
+  function addItems(items, { scroll = true } = {}) {
     for (const it of items) state.cart.push(makeItem(it));
     renderCart();
-    cartCard.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+    if (scroll) cartCard.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
   }
 
   function renderCart() {
     if (!state.cart.length) {
-      cartList.replaceChildren(h('div', { class: 'empty' }, h('div', { class: 'big' }, '🍽️'),
-        'Fotoğraf çek, yazarak anlat ya da listeden seç — yediklerin burada toplanır. Gram ve porsiyonları buradan düzeltebilirsin.'));
+      cartList.replaceChildren(h('div', { class: 'empty' }, h('div', { class: 'big' }, isMenu ? '🥣' : '🍽️'),
+        isMenu
+          ? 'Menünün malzemelerini yukarıdan yazarak ya da arayarak ekle (ör. "50 gr yulaf, 200 ml süt, 1 adet muz"). Miktarları buradan düzeltebilirsin.'
+          : 'Fotoğraf çek, yazarak anlat, listeden ya da Menülerim\'den seç — yediklerin burada toplanır. Gram ve porsiyonları buradan düzeltebilirsin.'));
       cartTotal.replaceChildren();
+      if (saveAsMenuBtn) saveAsMenuBtn.hidden = true;
       return;
     }
     cartList.replaceChildren(...state.cart.map(itemView));
+    // menü içinde menü olmaz; tek kalemlik bir menüyü tekrar menü yapmanın da anlamı yok
+    if (saveAsMenuBtn) saveAsMenuBtn.hidden = state.cart.some((it) => isMenuItem(it)) && state.cart.length === 1;
     renderTotals();
   }
 
@@ -242,9 +263,11 @@ export function createAddPanel(ctx, { date, meal, tab, onSaved, onCancel }) {
       h('div', { class: 'head' },
         h('div', { class: 'title' },
           h('div', { class: 'row', style: { gap: '6px' } }, h('span', { class: 'name' }, item.per100 ? item.name : `“${item.name}” bulunamadı`), sourceBadge,
+            isMenuItem(item) ? h('span', { class: 'badge info' }, '⭐ menü') : null,
             item.estimated ? h('span', { class: 'badge warn' }, 'tahmini') : null,
             item.corrected && item.per100 && item.source === 'manual' ? h('span', { class: 'badge good' }, 'düzeltildi') : null),
           notes),
+        isMenuItem(item) ? h('button', { class: 'btn btn-sm btn-ghost', type: 'button', title: 'Malzemelere ayır (miktarları tek tek değiştirmek için)', onclick: () => splitMenu(item) }, '🧩') : null,
         h('button', { class: 'btn btn-sm btn-ghost', type: 'button', title: 'Değiştir', onclick: () => openSearchDialog(item) }, '🔁'),
         h('button', {
           class: 'btn btn-sm btn-ghost btn-danger', type: 'button', title: 'Kaldır', 'aria-label': `${item.name} kaldır`,
@@ -350,7 +373,7 @@ export function createAddPanel(ctx, { date, meal, tab, onSaved, onCancel }) {
     const p = f.portions?.[0];
     return h('button', { class: 'result-item', type: 'button', onclick: onClick },
       h('div', { class: 'info' },
-        h('div', { class: 'name' }, f.name, f.custom ? h('span', { class: 'badge', style: { marginLeft: '6px' } }, 'özel') : null),
+        h('div', { class: 'name' }, f.menu ? '⭐ ' : '', f.name, f.custom ? h('span', { class: 'badge', style: { marginLeft: '6px' } }, 'özel') : null),
         h('div', { class: 'small muted' }, `100 g: ${fmt0(f.per100.kcal)} kcal · P ${fmt1(f.per100.protein)} · K ${fmt1(f.per100.carbs)} · Y ${fmt1(f.per100.fat)}`,
           p ? ` · ${p.label} = ${fmt0(p.grams)} g` : '')),
       h('span', { class: 'badge' }, '+ ekle'));
@@ -477,7 +500,9 @@ export function createAddPanel(ctx, { date, meal, tab, onSaved, onCancel }) {
 
   /* ── Yazarak ekleme sekmesi ── */
   const textArea = h('textarea', {
-    placeholder: 'Ne yedin? Örn: 2 dilim ekmek, 1 haşlanmış yumurta, 200 gr tavuk göğsü, 1 bardak çay\nYazım hatası olsa da olur: "rkmek", "yumrta"…',
+    placeholder: isMenu
+      ? 'Menünün malzemeleri ve miktarları. Örn: 50 gr yulaf, 200 ml süt, 1 adet muz\n(ya da: muz 100 gr, 1 tatlı kaşığı bal)'
+      : 'Ne yedin? Örn: 2 dilim ekmek, 1 haşlanmış yumurta, 200 gr tavuk göğsü, 1 bardak çay\nYazım hatası olsa da olur: "rkmek", "yumrta"…',
     rows: '4',
   });
   const textBtn = h('button', { class: 'btn btn-primary', type: 'button' }, '✨ Anla ve listeye ekle');
@@ -489,6 +514,8 @@ export function createAddPanel(ctx, { date, meal, tab, onSaved, onCancel }) {
     textInfo.replaceChildren(loading('Anlamaya çalışıyorum…'));
     try {
       const res = await api('/foods/parse', { method: 'POST', body: { text } });
+      // menü oluştururken başka bir menü malzeme olamaz
+      if (isMenu) res.items = res.items.filter((i) => !/^m\d+$/.test(i.food_key || ''));
       textInfo.replaceChildren();
       if (!res.items.length) {
         textInfo.replaceChildren(alertBox('warn', '🤔', 'Bir yiyecek bulamadım. Biraz daha açık yazmayı dene.'));
@@ -547,16 +574,46 @@ export function createAddPanel(ctx, { date, meal, tab, onSaved, onCancel }) {
       }, f.name))));
   }).catch(() => {});
 
+  /* ── Menülerim sekmesi ── */
+  const menusPane = h('div');
+  function menuSummary(m) {
+    return m.items.map((i) => `${i.name.replace(/\s*\(.*?\)/g, '')} ${i.portion_label && !/^\d+([.,]\d+)? g$/.test(i.portion_label) ? i.portion_label : `${fmt0(i.grams)} g`}`).join(' · ');
+  }
+  async function renderMenusPane() {
+    menusPane.replaceChildren(loading('Menüler yükleniyor…'));
+    try {
+      const { menus } = await api('/menus');
+      if (!menus.length) {
+        menusPane.replaceChildren(h('div', { class: 'empty' }, h('div', { class: 'big' }, '⭐'),
+          'Henüz kayıtlı menün yok. ', h('a', { href: '#/menuler' }, 'Menülerim'),
+          ' sayfasından oluşturabilir ya da yediklerini listeye ekleyip "⭐ Menü olarak kaydet"e basabilirsin.'));
+        return;
+      }
+      menusPane.replaceChildren(
+        h('p', { class: 'small muted' }, 'Bir menüye dokun, tamamı tek kalem olarak eklensin. Porsiyonu aşağıdan değiştirebilir, 🧩 ile malzemelerine ayırabilirsin.'),
+        h('div', { class: 'result-list' }, menus.map((m) => h('button', {
+          class: 'result-item', type: 'button',
+          onclick: () => {
+            addItems([{ ...m.food, food_key: m.food.key, portion_label: '1 porsiyon' }]);
+            toast(`${m.name} eklendi`);
+          },
+        },
+        h('div', { class: 'info' },
+          h('div', { class: 'name' }, '⭐ ', m.name),
+          h('div', { class: 'small muted' }, menuSummary(m))),
+        h('span', { class: 'badge' }, `${fmt0(m.totals.kcal)} kcal`)))),
+        h('a', { href: '#/menuler', class: 'small', style: { display: 'inline-block', marginTop: '10px' } }, 'Menüleri düzenle →'));
+    } catch (err) {
+      menusPane.replaceChildren(alertBox('danger', '⚠️', err.message));
+    }
+  }
+
   /* ── sekmeler ── */
-  const panes = { photo: photoPane, text: textPane, search: searchPane };
+  const panes = { photo: photoPane, text: textPane, search: searchPane, menus: menusPane };
   const tabBar = h('div', { class: 'tabs', role: 'tablist' });
   const paneWrap = h('div');
   function renderTabs() {
-    tabBar.replaceChildren(...[
-      ['photo', '📷 Fotoğraf'],
-      ['text', '✍️ Yazarak'],
-      ['search', '🔍 Ara'],
-    ].map(([key, label]) => h('button', {
+    tabBar.replaceChildren(...TABS.map(([key, label]) => h('button', {
       type: 'button', role: 'tab', 'aria-selected': String(state.tab === key), class: state.tab === key ? 'active' : '',
       onclick: () => {
         state.tab = key;
@@ -568,10 +625,95 @@ export function createAddPanel(ctx, { date, meal, tab, onSaved, onCancel }) {
     if (state.tab === 'photo') renderPhotoPane();
     if (state.tab === 'text') setTimeout(() => textArea.focus(), 0);
     if (state.tab === 'search') setTimeout(() => searchInput.focus(), 0);
+    if (state.tab === 'menus') renderMenusPane();
+  }
+
+  /* ── menü yardımcıları ── */
+  function isMenuItem(item) {
+    return /^m\d+$/.test(item.food_key || '');
+  }
+
+  function cartPayload() {
+    return state.cart.map((it) => ({
+      food_key: it.food_key,
+      name: it.name,
+      grams: Math.round(it.grams * 10) / 10,
+      portion_label: portionLabelOf(it),
+      per100: it.food_key ? undefined : it.per100,
+      source: it.source,
+    }));
+  }
+
+  /** "1 su bardağı" × 2 → "2 su bardağı"; sayıyla başlamayan etiketler ölçeklenmez */
+  function scaleLabel(label, factor) {
+    if (!label || Math.abs(factor - 1) < 0.001) return label || null;
+    const m = /^(\d+(?:[.,]\d+)?)\s+(.+)$/.exec(label);
+    if (!m) return null;
+    const n = Math.round(Number(m[1].replace(',', '.')) * factor * 100) / 100;
+    return `${String(n).replace('.', ',')} ${m[2]}`;
+  }
+
+  /** Listedeki menüyü malzemelerine ayırır (porsiyona göre ölçekleyerek) */
+  async function splitMenu(item) {
+    try {
+      const { menu: m } = await api(`/menus/${item.food_key.slice(1)}`);
+      const factor = m.totals.grams > 0 ? item.grams / m.totals.grams : 1;
+      const parts = m.items.map((i) => makeItem({
+        food_key: i.food_key,
+        name: i.name,
+        grams: Math.round(i.grams * factor * 10) / 10,
+        per100: i.per100,
+        portions: i.portions,
+        portion_label: scaleLabel(i.portion_label, factor),
+        source: item.source,
+        estimated: !i.food_key,
+      }));
+      state.cart.splice(state.cart.indexOf(item), 1, ...parts);
+      renderCart();
+      toast(`${m.name} malzemelerine ayrıldı`);
+    } catch (err) {
+      errorToast(err);
+    }
+  }
+
+  function checkCart() {
+    if (!state.cart.length) throw new Error('Liste boş.');
+    if (state.cart.some((it) => !it.per100)) throw new Error('Eşleşmeyen kalemleri düzelt veya kaldır.');
+  }
+
+  /** Günlüğe eklenecek listeyi kayıtlı menü yapar */
+  function saveCartAsMenu() {
+    try {
+      checkCart();
+      if (state.cart.some(isMenuItem)) throw new Error('Listede kayıtlı bir menü var; önce 🧩 ile malzemelerine ayır.');
+    } catch (err) {
+      errorToast(err);
+      return;
+    }
+    const kcal = state.cart.reduce((t, it) => t + (nutrients(it)?.kcal || 0), 0);
+    const name = h('input', { required: true, maxlength: '60', placeholder: 'ör. Yulaflı kahvaltı' });
+    formDialog('Menü olarak kaydet', h('div', { class: 'stack' },
+      h('p', { class: 'small muted' }, `${state.cart.length} malzeme · ${fmt0(kcal)} kcal. Kaydettikten sonra bir dahaki sefere "⭐ Menülerim" sekmesinden tek dokunuşla ekleyebilirsin.`),
+      field('Menünün adı', name)), {
+      okText: 'Kaydet',
+      async onSubmit() {
+        try {
+          const { menu: saved } = await api('/menus', { method: 'POST', body: { name: name.value, items: cartPayload() } });
+          toast(`⭐ "${saved.name}" menülerine kaydedildi`);
+          if (state.tab === 'menus') renderMenusPane();
+          return true;
+        } catch (err) {
+          errorToast(err);
+          return false;
+        }
+      },
+    });
+    setTimeout(() => name.focus(), 50);
   }
 
   /* ── kaydet ── */
   async function save() {
+    if (isMenu) return saveMenu();
     if (!state.cart.length) return;
     if (state.cart.some((it) => !it.per100)) return errorToast(new Error('Eşleşmeyen kalemleri düzelt veya kaldır.'));
     saveBtn.disabled = true;
@@ -583,14 +725,7 @@ export function createAddPanel(ctx, { date, meal, tab, onSaved, onCancel }) {
           date: state.date,
           meal: state.meal,
           photo: hasPhoto ? state.photo.thumb : undefined,
-          items: state.cart.map((it) => ({
-            food_key: it.food_key,
-            name: it.name,
-            grams: Math.round(it.grams * 10) / 10,
-            portion_label: portionLabelOf(it),
-            per100: it.food_key ? undefined : it.per100,
-            source: it.source,
-          })),
+          items: cartPayload(),
         },
       });
       const count = state.cart.length;
@@ -605,13 +740,44 @@ export function createAddPanel(ctx, { date, meal, tab, onSaved, onCancel }) {
     }
   }
 
+  async function saveMenu() {
+    const name = menuNameInput.value.trim();
+    try {
+      if (!name) {
+        menuNameInput.focus();
+        throw new Error('Menüye bir ad ver (ör. Yulaflı kahvaltı).');
+      }
+      checkCart();
+    } catch (err) {
+      errorToast(err);
+      return;
+    }
+    saveBtn.disabled = true;
+    try {
+      const body = { name, items: cartPayload() };
+      const res = menu ? await api(`/menus/${menu.id}`, { method: 'PUT', body }) : await api('/menus', { method: 'POST', body });
+      toast(menu ? 'Menü güncellendi ✓' : `⭐ "${res.menu.name}" kaydedildi`);
+      onMenuSaved?.(res.menu);
+    } catch (err) {
+      errorToast(err);
+      saveBtn.disabled = false;
+    }
+  }
+
   const el = h('div', { class: 'add-panel' },
     h('div', { class: 'add-panel-head' },
-      h('strong', {}, `${mealInfo.emoji} ${mealInfo.label} bölümüne ekle`),
+      h('strong', {}, isMenu ? (menu ? `✎ ${menu.name} menüsünü düzenle` : '⭐ Yeni menü') : `${mealInfo.emoji} ${mealInfo.label} bölümüne ekle`),
       h('button', { class: 'btn btn-sm btn-ghost', type: 'button', onclick: () => { stopCamera(); onCancel(); } }, 'Kapat ✕')),
+    isMenu ? h('div', { class: 'menu-name' }, field('Menünün adı', menuNameInput)) : null,
     tabBar, paneWrap, cartCard);
   renderTabs();
-  renderCart();
+  if (menu) addItems(menu.items.map((i) => ({ ...i, estimated: !i.food_key })), { scroll: false });
+  else renderCart();
+  if (presetMenuId) {
+    api(`/foods/item/m${presetMenuId}`)
+      .then(({ food }) => addItems([{ ...food, food_key: food.key, portion_label: '1 porsiyon' }]))
+      .catch(errorToast);
+  }
 
   return { el, destroy: stopCamera };
 }

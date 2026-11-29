@@ -125,6 +125,7 @@ p { margin: 0; }
 .tiny { font-size: 0.75rem; }
 .num { font-variant-numeric: tabular-nums; }
 .hidden { display: none !important; }
+[hidden] { display: none !important; }
 .sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
 
 /* ── Üst çubuk & gezinme ───────────────────────────────────────────── */
@@ -455,6 +456,16 @@ dialog.modal::backdrop { background: rgba(10, 14, 12, 0.45); }
 .add-panel { margin-top: 14px; padding-top: 14px; border-top: 1px dashed var(--border); }
 .add-panel-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 6px; }
 .add-cart { margin-top: 16px; }
+
+/* ── Menülerim ─────────────────────────────────────────────────────── */
+.menu-name { margin-bottom: 12px; }
+.menu-card .menu-kcal { font-size: 1.3rem; font-weight: 800; color: var(--brand-strong); white-space: nowrap; }
+.menu-items { list-style: none; margin: 12px 0 0; padding: 0; display: grid; gap: 6px; }
+.menu-items li { display: flex; gap: 10px; align-items: baseline; font-size: 0.92rem; padding: 6px 0; border-top: 1px solid var(--border); }
+.menu-items li:first-child { border-top: 0; }
+.menu-items .nm { flex: 1; min-width: 0; font-weight: 600; }
+.menu-items .am { font-size: 0.85rem; white-space: nowrap; }
+.menu-items .kc { width: 72px; text-align: right; white-space: nowrap; color: var(--text-2); }
 
 /* ── Günlük ────────────────────────────────────────────────────────── */
 .date-nav { display: flex; align-items: center; gap: 8px; }

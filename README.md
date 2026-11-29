@@ -9,6 +9,11 @@ Kalori, makro, kilo ve vücut yağ oranı takip uygulaması. Her kullanıcı ken
   - 📷 **Fotoğraf:** tabağın fotoğrafını çek veya galeriden seç. Yapay zeka (Claude) yiyecekleri tanır ve her birinin gramını tahmin eder. Sonra gram ya da porsiyonu (dilim, adet, kase…) elle düzeltebilirsin. Fotoğrafın küçük bir önizlemesi günlüğe kaydedilir.
   - ✍️ **Yazarak:** "kahvaltıda 2 dilim rkmek, 1 yumrta ve 1 bardak çay" gibi serbest metin yazabilirsin. Uygulama yazım hatalarını düzeltir (*rkmek → Ekmek*), miktarı ve birimi anlar (*2 dilim = 50 g*) ve öğünü cümleden çıkarır. Yerel arama bir yiyeceği bulamazsa, API anahtarı tanımlıysa yapay zekaya sorulur.
   - 🔍 **Ara:** 240'tan fazla besin içinden arayıp seçebilirsin. Sık yediklerin kısayol olarak görünür. Listede olmayan yiyecekler için kendi **özel besinini** oluşturabilirsin.
+- **Menülerim:** sık yediğin yemekleri malzemeleri ve miktarlarıyla bir kez kaydet (ör. "Yulaflı kahvaltı" → 50 gr yulaf, 200 ml süt, 1 adet muz). Kalori sayfasında bir bölüme eklerken **⭐ Menülerim** sekmesinden tek dokunuşla eklersin.
+  - Porsiyonu değiştirebilirsin (ör. 1,5 porsiyon).
+  - 🧩 düğmesiyle menüyü malzemelerine ayırıp o günkü miktarları tek tek düzeltebilirsin.
+  - Ekleme listesini **⭐ Menü olarak kaydet** ile doğrudan menüye çevirebilirsin.
+  - Menünün adını yazarak da ekleyebilirsin ("1 porsiyon yulaflı kahvaltı").
 - Kayıtları düzenleyebilir, silebilir, başka bir bölüme veya güne taşıyabilirsin. Fotoğrafla eklenen öğünlerin fotoğrafı bölümde görünür.
 - **Vücut ölçümleri:** kilo, yağ oranı, kas kütlesi, su oranı, bel, kalça, boyun, göğüs, kol ve bacak ölçüleri. Bel, boyun ve kalça ölçülerinden **US Navy yöntemiyle yağ oranı** hesaplanır. Ayrıca VKİ, yağsız kütle, yağ kütlesi, FFMI, bel/boy oranı ve ideal kilo aralığı gösterilir.
 - **Kişisel hedefler:** BMR (Mifflin-St Jeor; yağ oranı biliniyorsa Katch-McArdle), aktiviteye göre günlük harcama (TDEE), kilo verme/alma hızına göre kalori hedefi (güvenli alt sınırla birlikte), makro, lif ve su hedefleri.

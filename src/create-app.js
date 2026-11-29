@@ -80,8 +80,54 @@ function foodSummary(food) {
     name: food.name,
     category: food.category,
     custom: Boolean(food.custom),
+    menu: Boolean(food.menu),
     per100: food.per100,
     portions: food.portions,
+  };
+}
+
+/**
+ * Kayıtlı menüyü çözer: malzemelerin güncel besin değerleri, toplamlar ve menünün
+ * kendisini tek bir "besin" gibi kullanmak için (anahtar m{id}, 1 porsiyon = tüm menü) özet.
+ */
+function resolveMenu(row, customByKey) {
+  let stored = [];
+  try {
+    stored = JSON.parse(row.items_json);
+  } catch { /* bozuk kayıt: boş menü */ }
+  const items = stored.map((it) => {
+    const food = it.food_key ? (FOOD_BY_KEY.get(it.food_key) || customByKey.get(it.food_key)) : null;
+    return {
+      food_key: food ? food.key : null,
+      name: food ? food.name : it.name,
+      grams: it.grams,
+      portion_label: it.portion_label || null,
+      per100: food ? food.per100 : sanitizePer100(it.per100),
+      portions: food ? food.portions : [],
+    };
+  });
+  const sum = { grams: 0, kcal: 0, protein: 0, carbs: 0, fat: 0, fiber: 0 };
+  for (const it of items) {
+    sum.grams += it.grams;
+    for (const k of ['kcal', 'protein', 'carbs', 'fat', 'fiber']) sum[k] += ((it.per100[k] || 0) * it.grams) / 100;
+  }
+  const per = (v) => (sum.grams > 0 ? round((v * 100) / sum.grams, 4) : 0);
+  const totals = Object.fromEntries(Object.entries(sum).map(([k, v]) => [k, round(v, 1)]));
+  return {
+    id: row.id,
+    name: row.name,
+    items,
+    totals,
+    food: {
+      key: `m${row.id}`,
+      id: row.id,
+      name: row.name,
+      category: 'Menülerim',
+      menu: true,
+      per100: { kcal: per(sum.kcal), protein: per(sum.protein), carbs: per(sum.carbs), fat: per(sum.fat), fiber: per(sum.fiber) },
+      portions: [{ unit: 'porsiyon', grams: totals.grams, label: '1 porsiyon' }],
+      aliases: [],
+    },
   };
 }
 
@@ -281,6 +327,7 @@ export function createApp({ app = express(), db: dbSource, ai, loginRequired = t
       ['DELETE FROM entries WHERE user_id = ?', id],
       ['DELETE FROM meal_photos WHERE user_id = ?', id],
       ['DELETE FROM custom_foods WHERE user_id = ?', id],
+      ['DELETE FROM saved_menus WHERE user_id = ?', id],
       ['DELETE FROM body_metrics WHERE user_id = ?', id],
       ['DELETE FROM profiles WHERE user_id = ?', id],
       ['DELETE FROM sessions WHERE user_id = ?', id],
@@ -351,9 +398,25 @@ export function createApp({ app = express(), db: dbSource, ai, loginRequired = t
   });
 
   // ── Besinler ────────────────────────────────────────────────────────
+  /** Kullanıcının özel besinleri ve kayıtlı menüleri */
+  async function loadUserFoods(userId) {
+    const [customRows, menuRows] = await Promise.all([
+      db.all('SELECT * FROM custom_foods WHERE user_id = ? ORDER BY name', userId),
+      db.all('SELECT * FROM saved_menus WHERE user_id = ? ORDER BY name', userId),
+    ]);
+    const custom = customRows.map(customToFood);
+    const customByKey = new Map(custom.map((f) => [f.key, f]));
+    return { custom, customByKey, menus: menuRows.map((r) => resolveMenu(r, customByKey)) };
+  }
   async function foodsFor(userId) {
-    const custom = await db.all('SELECT * FROM custom_foods WHERE user_id = ? ORDER BY name', userId);
-    return [...custom.map(customToFood), ...FOODS];
+    const { custom, menus } = await loadUserFoods(userId);
+    return [...menus.map((m) => m.food), ...custom, ...FOODS];
+  }
+  async function findMenu(userId, id) {
+    const row = await db.get('SELECT * FROM saved_menus WHERE id = ? AND user_id = ?', Number(id), userId);
+    if (!row) return null;
+    const { customByKey } = await loadUserFoods(userId);
+    return resolveMenu(row, customByKey);
   }
   async function findFood(userId, key) {
     if (!key || typeof key !== 'string') return null;
@@ -361,6 +424,7 @@ export function createApp({ app = express(), db: dbSource, ai, loginRequired = t
       const row = await db.get('SELECT * FROM custom_foods WHERE id = ? AND user_id = ?', Number(key.slice(1)), userId);
       return row ? customToFood(row) : null;
     }
+    if (/^m\d+$/.test(key)) return (await findMenu(userId, key.slice(1)))?.food ?? null;
     return FOOD_BY_KEY.get(key) || null;
   }
 
@@ -482,6 +546,58 @@ export function createApp({ app = express(), db: dbSource, ai, loginRequired = t
     res.json({ ok: true });
   });
 
+  // ── Kayıtlı menüler (ör. "Yulaflı kahvaltı" = 50 g yulaf + 200 ml süt + 1 muz) ──
+  async function menuFromBody(userId, b, currentId = null) {
+    const name = str(b?.name, 'Menü adı', { min: 1, max: 60 });
+    if (!Array.isArray(b?.items) || !b.items.length) throw bad('Menüye en az bir malzeme ekle.');
+    if (b.items.length > 40) throw bad('Bir menüde en fazla 40 malzeme olabilir.');
+    const items = await Promise.all(b.items.map(async (it, i) => {
+      const grams = reqNum(it?.grams, `${i + 1}. malzemenin gramı`, 0.1, 5000);
+      const label = typeof it?.portion_label === 'string' ? it.portion_label.slice(0, 40) : null;
+      if (typeof it?.food_key === 'string' && /^m\d+$/.test(it.food_key)) {
+        throw bad('Menünün içine başka bir menü eklenemez; önce "Malzemelere ayır" ile malzemelerine ayır.');
+      }
+      const food = await findFood(userId, it?.food_key);
+      if (food) return { food_key: food.key, name: food.name, grams, portion_label: label, per100: food.per100 };
+      if (!it?.per100) throw bad(`${i + 1}. malzeme bulunamadı. Listeden tekrar seç.`);
+      return { food_key: null, name: str(it?.name, `${i + 1}. malzemenin adı`, { min: 1, max: 80 }), grams, portion_label: label, per100: sanitizePer100(it.per100) };
+    }));
+    const dup = await db.get('SELECT id FROM saved_menus WHERE user_id = ? AND name = ? AND id <> ?', userId, name, currentId ?? -1);
+    if (dup) throw new HttpError(409, `"${name}" adında bir menün zaten var. Farklı bir ad seç.`);
+    return { name, itemsJson: JSON.stringify(items) };
+  }
+
+  app.get('/api/menus', async (req, res) => {
+    const { menus } = await loadUserFoods(req.user.id);
+    res.json({ menus });
+  });
+
+  app.get('/api/menus/:id', async (req, res) => {
+    const menu = await findMenu(req.user.id, req.params.id);
+    if (!menu) throw new HttpError(404, 'Menü bulunamadı.');
+    res.json({ menu });
+  });
+
+  app.post('/api/menus', async (req, res) => {
+    const { name, itemsJson } = await menuFromBody(req.user.id, req.body);
+    const { rows } = await db.run('INSERT INTO saved_menus (user_id, name, items_json) VALUES (?, ?, ?) RETURNING id', req.user.id, name, itemsJson);
+    res.status(201).json({ menu: await findMenu(req.user.id, rows[0].id) });
+  });
+
+  app.put('/api/menus/:id', async (req, res) => {
+    const id = Number(req.params.id);
+    if (!(await db.get('SELECT 1 FROM saved_menus WHERE id = ? AND user_id = ?', id, req.user.id))) throw new HttpError(404, 'Menü bulunamadı.');
+    const { name, itemsJson } = await menuFromBody(req.user.id, req.body, id);
+    await db.run('UPDATE saved_menus SET name = ?, items_json = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ? AND user_id = ?', name, itemsJson, id, req.user.id);
+    res.json({ menu: await findMenu(req.user.id, id) });
+  });
+
+  app.delete('/api/menus/:id', async (req, res) => {
+    const info = await db.run('DELETE FROM saved_menus WHERE id = ? AND user_id = ?', Number(req.params.id), req.user.id);
+    if (!info.changes) throw new HttpError(404, 'Menü bulunamadı.');
+    res.json({ ok: true });
+  });
+
   // ── Yapay zeka: fotoğraf analizi ────────────────────────────────────
   app.get('/api/ai/status', (_req, res) => res.json({ enabled: ai.enabled, model: ai.enabled ? ai.model : null }));
 
@@ -568,7 +684,8 @@ export function createApp({ app = express(), db: dbSource, ai, loginRequired = t
         name = food.name;
         per100 = food.per100; // veritabanındaki değerler esas alınır
       } else {
-        if (it?.food_key) throw bad(`${i + 1}. kalem bulunamadı. Listeden tekrar seçin.`);
+        // silinmiş özel besin/menü: istemci değerleri gönderdiyse onlarla kaydet
+        if (it?.food_key && !it?.per100) throw bad(`${i + 1}. kalem bulunamadı. Listeden tekrar seçin.`);
         name = str(it?.name, `${i + 1}. kalemin adı`, { min: 1, max: 80 });
         if (!it?.per100) throw bad(`"${name}" için besin değeri yok. Listeden bir besin seçin veya özel besin oluşturun.`);
         per100 = sanitizePer100(it.per100);

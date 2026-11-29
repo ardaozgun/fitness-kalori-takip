@@ -58,13 +58,14 @@ export async function render(root, ctx) {
     }
   }
 
-  function openPanel(meal, tab) {
+  function openPanel(meal, tab, presetMenuId = null) {
     if (panel?.meal === meal) return;
     closePanel();
     const p = createAddPanel(ctx, {
       date,
       meal,
       tab,
+      presetMenuId,
       onSaved: async (newDay) => {
         closePanel();
         day = newDay;
@@ -227,7 +228,8 @@ export async function render(root, ctx) {
   await Promise.all([loadDay(), loadStrip()]);
   drawAll();
   if (startMeal) {
-    openPanel(startMeal, ctx.params.tab);
+    // Menülerim'den "… bölümüne ekle" ile gelindiyse menü listeye hazır eklenir
+    openPanel(startMeal, ctx.params.tab, /^\d+$/.test(ctx.params.menu || '') ? Number(ctx.params.menu) : null);
     // adres çubuğundan meal/tab'ı temizle (yenilemede panel tekrar açılmasın)
     history.replaceState(null, '', `#/ekle${date !== today ? `?date=${date}` : ''}`);
   }

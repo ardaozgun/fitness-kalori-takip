@@ -51,7 +51,7 @@ before(async () => {
     const { default: pg } = await import('pg');
     const c = new pg.Client({ connectionString: PG_URL });
     await c.connect();
-    await c.query('DROP TABLE IF EXISTS body_metrics, custom_foods, entries, meal_photos, profiles, sessions, users CASCADE');
+    await c.query('DROP TABLE IF EXISTS saved_menus, body_metrics, custom_foods, entries, meal_photos, profiles, sessions, users CASCADE');
     await c.end();
   }
   const listen = (app) => new Promise((resolve) => {
@@ -288,6 +288,72 @@ test('gün şeridi: son günlerin toplam kalorisi', async () => {
   // eski bir günün kayıtları o güne göre gelir
   const old = await api(`/entries?date=${d(-2)}`);
   assert.deepEqual(old.data.entries.map((e) => e.meal), ['breakfast', 'snack']);
+});
+
+test('kayıtlı menüler: oluştur, ekle, ara, güncelle, sil ve kullanıcıya özel', async () => {
+  const api = client();
+  const other = client();
+  await api('/auth/register', { method: 'POST', body: { name: 'Irmak', email: 'irmak@test.com', password: '123456' } });
+  await other('/auth/register', { method: 'POST', body: { name: 'Jale', email: 'jale@test.com', password: '123456' } });
+
+  // 50 g yulaf + 200 g süt + 1 muz (120 g) + tahmini bir malzeme
+  const body = {
+    name: 'Yulaflı kahvaltı',
+    items: [
+      { food_key: 'yulaf', grams: 50, portion_label: '50 g', per100: { kcal: 1 } }, // istemci değeri yok sayılır
+      { food_key: 'sut', grams: 200, portion_label: '1 su bardağı' },
+      { food_key: 'muz', grams: 120, portion_label: '1 adet' },
+      { name: 'Ev yapımı granola', grams: 30, per100: { kcal: 450, protein: 10, carbs: 60, fat: 18, fiber: 7 } },
+    ],
+  };
+  const created = await api('/menus', { method: 'POST', body });
+  assert.equal(created.status, 201);
+  const menu = created.data.menu;
+  // 189.5 + 122 + 106.8 + 135 = 553.3 kcal, 400 g
+  assert.equal(menu.totals.kcal, 553.3);
+  assert.equal(menu.totals.grams, 400);
+  assert.equal(menu.items[0].name, 'Yulaf ezmesi');
+  assert.equal(menu.items[3].food_key, null);
+  assert.equal(menu.food.key, `m${menu.id}`);
+  assert.deepEqual(menu.food.portions, [{ unit: 'porsiyon', grams: 400, label: '1 porsiyon' }]);
+
+  // aynı ad iki kez olmaz
+  assert.equal((await api('/menus', { method: 'POST', body })).status, 409);
+  // menü içinde menü olmaz
+  assert.equal((await api('/menus', { method: 'POST', body: { name: 'İç içe', items: [{ food_key: menu.food.key, grams: 400 }] } })).status, 400);
+
+  // günlüğe tek kalem olarak eklenir: 1,5 porsiyon = 600 g
+  const entry = await api('/entries', { method: 'POST', body: { date: today, meal: 'breakfast', items: [{ food_key: menu.food.key, grams: 600, portion_label: '1,5 porsiyon' }] } });
+  assert.equal(entry.status, 201);
+  assert.equal(entry.data.entries[0].name, 'Yulaflı kahvaltı');
+  assert.ok(Math.abs(entry.data.entries[0].kcal - 553.3 * 1.5) <= 0.1, String(entry.data.entries[0].kcal));
+
+  // aramada ve yazarak eklemede bulunur (yazım hatasıyla da)
+  const found = await api('/foods/search?q=yulafli kahvalti');
+  assert.equal(found.data.results[0].key, menu.food.key);
+  assert.equal(found.data.results[0].menu, true);
+  const parsed = await api('/foods/parse', { method: 'POST', body: { text: '1 porsiyon yulafli kahvalt', use_ai: false } });
+  assert.equal(parsed.data.items[0].food_key, menu.food.key);
+  assert.equal(parsed.data.items[0].grams, 400);
+
+  // başka kullanıcı göremez ve kullanamaz
+  assert.equal((await other('/menus')).data.menus.length, 0);
+  assert.equal((await other(`/menus/${menu.id}`)).status, 404);
+  assert.equal((await other(`/foods/item/${menu.food.key}`)).status, 404);
+  assert.equal((await other('/entries', { method: 'POST', body: { date: today, meal: 'lunch', items: [{ food_key: menu.food.key, grams: 400 }] } })).status, 400);
+  assert.equal((await other(`/menus/${menu.id}`, { method: 'DELETE' })).status, 404);
+
+  // güncelle: muzu çıkar, adı değiştir
+  const updated = await api(`/menus/${menu.id}`, { method: 'PUT', body: { name: 'Sade yulaf', items: body.items.slice(0, 2) } });
+  assert.equal(updated.status, 200);
+  assert.equal(updated.data.menu.name, 'Sade yulaf');
+  assert.equal(updated.data.menu.items.length, 2);
+  assert.equal((await api('/menus')).data.menus.length, 1);
+
+  // sil: günlükteki eski kayıt etkilenmez
+  assert.equal((await api(`/menus/${menu.id}`, { method: 'DELETE' })).status, 200);
+  assert.equal((await api('/menus')).data.menus.length, 0);
+  assert.ok(Math.abs((await api(`/entries?date=${today}`)).data.entries[0].kcal - 829.95) <= 0.1);
 });
 
 test('hesap silme tüm veriyi kaldırır', async () => {
