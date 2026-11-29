@@ -1,6 +1,7 @@
 import { api } from '../api.js';
 import {
   h, mount, field, segmented, fmt0, fmt1, toast, errorToast, confirmDialog, parseNum, stat, alertBox, todayStr, formDialog, memberNo, formatPhone,
+  icon, iconTile, avatar,
 } from '../ui.js';
 
 const MACRO_PRESETS = [
@@ -13,6 +14,7 @@ const MACRO_PRESETS = [
 export async function render(root, ctx) {
   let data = await api('/profile');
   let customFoods = (await api('/foods/custom')).foods;
+  let privacy = ctx.loginRequired ? await api('/privacy') : null;
   const setup = ctx.params.kurulum === '1';
 
   function draw() {
@@ -22,7 +24,7 @@ export async function render(root, ctx) {
     const name = h('input', { value: data.user.name, minlength: '2', maxlength: '60', required: true });
     const phone = h('input', { type: 'tel', inputmode: 'tel', autocomplete: 'tel', maxlength: '20', value: formatPhone(data.user.phone), placeholder: '05xx xxx xx xx' });
     let gender = p.gender || null;
-    const genderSeg = segmented([{ value: 'female', label: '♀ Kadın' }, { value: 'male', label: '♂ Erkek' }], gender, (v) => { gender = v; });
+    const genderSeg = segmented([{ value: 'female', label: 'Kadın' }, { value: 'male', label: 'Erkek' }], gender, (v) => { gender = v; });
     const birth = h('input', { type: 'date', value: p.birth_date || '', max: todayStr(), min: '1900-01-01' });
     const height = h('input', { type: 'number', inputmode: 'decimal', min: '100', max: '250', step: '0.5', value: p.height_cm ?? '', placeholder: 'ör. 175' });
     const activity = h('select', {}, data.activity_levels.map((a) => h('option', { value: a.key }, `${a.label} · ×${a.factor}`)));
@@ -34,9 +36,9 @@ export async function render(root, ctx) {
     const showRate = () => rateField.replaceChildren(goal === 'maintain' ? h('span') : field(goal === 'lose' ? 'Haftalık kilo verme hızı' : 'Haftalık kilo alma hızı', rate,
       goal === 'lose' ? '0,5 kg/hafta çoğu kişi için sürdürülebilirdir.' : 'Yağlanmayı sınırlamak için 0,25–0,5 kg/hafta önerilir.'));
     const goalSeg = segmented([
-      { value: 'lose', label: '📉 Kilo ver' },
-      { value: 'maintain', label: '⚖️ Koru' },
-      { value: 'gain', label: '📈 Kilo al' },
+      { value: 'lose', label: 'Kilo ver' },
+      { value: 'maintain', label: 'Koru' },
+      { value: 'gain', label: 'Kilo al' },
     ], goal, (v) => { goal = v; showRate(); });
     showRate();
     const target = h('input', { type: 'number', inputmode: 'decimal', min: '30', max: '300', step: '0.1', value: p.target_weight_kg ?? '', placeholder: 'ör. 70' });
@@ -102,7 +104,7 @@ export async function render(root, ctx) {
           },
         })) };
         ctx.setUser(data.user);
-        toast('Profil kaydedildi ✓');
+        toast('Profil kaydedildi');
         if (setup && data.targets.missing.includes('kilo')) {
           ctx.navigate('/vucut');
           return;
@@ -155,8 +157,35 @@ export async function render(root, ctx) {
                   errorToast(err);
                 }
               },
-            }, '✕')))))))
-        : h('p', { class: 'small muted' }, 'Listede olmayan bir yiyeceği "Kalori Hesapla" sayfasında özel besin olarak ekleyebilirsin.'));
+            }, icon('trash'))))))))
+        : h('p', { class: 'small muted' }, 'Listede olmayan bir yiyeceği Kalori sayfasında özel besin olarak ekleyebilirsin.'));
+
+    /* ── gizlilik: arkadaşların neleri görebilir ── */
+    const toggle = (key, title, desc) => {
+      const input = h('input', { type: 'checkbox', role: 'switch', 'aria-label': title });
+      input.checked = Boolean(privacy?.[key]);
+      input.addEventListener('change', async () => {
+        try {
+          privacy = await api('/privacy', { method: 'PUT', body: { [key]: input.checked } });
+          toast(input.checked ? `${title}: arkadaşlarına açık` : `${title}: gizli`);
+        } catch (err) {
+          input.checked = !input.checked;
+          errorToast(err);
+        }
+      });
+      return h('label', { class: 'switch' }, h('div', { class: 'txt' }, h('b', {}, title), h('span', {}, desc)), input);
+    };
+    const privacyCard = privacy ? h('div', { class: 'card', id: 'gizlilik' },
+      h('div', { class: 'card-head' }, h('div', { class: 'title-row' }, iconTile('lock', 'violet', 'sm'), h('div', {}, h('h2', {}, 'Gizlilik'), h('div', { class: 'sub' }, 'Arkadaşlarının profilinde neleri görebileceğini seç')))),
+      toggle('share_meals', 'Öğünlerim', 'Bugün ne yediğin, kalorin ve son 7 gün'),
+      toggle('share_workouts', 'Antrenmanlarım', 'Antrenman kayıtların, programların ve akıştaki paylaşımlar'),
+      toggle('share_weight', 'Kilom', 'Güncel kilon, yağ oranın ve kilo grafiğin'),
+      h('p', { class: 'tiny muted', style: { marginTop: '8px' } }, 'Arkadaş olmayan üyeler hiçbir verini göremez. Mesajların yalnızca sizin aranızdadır.')) : null;
+
+    /* ── görünüm ── */
+    const themeCard = h('div', { class: 'card' },
+      h('div', { class: 'card-head' }, h('div', { class: 'title-row' }, iconTile('moon', 'gray', 'sm'), h('h2', {}, 'Görünüm'))),
+      segmented([{ value: 'system', label: 'Sistem' }, { value: 'light', label: 'Açık' }, { value: 'dark', label: 'Koyu' }], ctx.theme(), (v) => ctx.setTheme(v)));
 
     /* ── hesap ── */
     const accountCard = !ctx.loginRequired ? h('div', { class: 'card' },
@@ -165,14 +194,15 @@ export async function render(root, ctx) {
       : h('div', { class: 'card' },
       h('div', { class: 'card-head' }, h('h2', {}, 'Hesap'), h('span', { class: 'sub' }, data.user.email)),
       h('div', { class: 'member-card' },
-        h('div', { class: 'member-big num' }, memberNo(ctx.user.member_no)),
-        h('div', {},
-          h('div', { style: { fontWeight: 700 } }, `Sitenin ${ctx.user.member_no}. üyesisin`, ctx.user.is_admin ? h('span', { class: 'badge info', style: { marginLeft: '8px' } }, '🛡️ Yönetici') : null),
-          h('div', { class: 'small muted' }, 'Üye numaran kayıt sırana göre verilir ve değişmez.'))),
-      ctx.user.is_admin ? h('a', { class: 'btn btn-primary', href: '#/yonetim', style: { marginBottom: '12px' } }, '🛡️ Yönetim paneli: tüm üyeler') : null,
+        avatar(data.user.name, ctx.user.id, 'lg'),
+        h('div', { style: { flex: 1 } },
+          h('div', { style: { fontWeight: 700 } }, `Sitenin ${ctx.user.member_no}. üyesisin`, ctx.user.is_admin ? h('span', { class: 'badge brand', style: { marginLeft: '8px' } }, icon('shield'), 'Yönetici') : null),
+          h('div', { class: 'small muted' }, 'Üye numaran kayıt sırana göre verilir ve değişmez. Arkadaşların seni bu numarayla ekleyebilir.')),
+        h('div', { class: 'member-big num' }, memberNo(ctx.user.member_no))),
+      ctx.user.is_admin ? h('a', { class: 'btn btn-primary', href: '#/yonetim', style: { marginBottom: '12px' } }, icon('shield'), 'Yönetim paneli: tüm üyeler') : null,
       h('div', { class: 'row' },
-        h('button', { class: 'btn', type: 'button', onclick: changePassword }, '🔑 Şifre değiştir'),
-        h('button', { class: 'btn', type: 'button', onclick: () => ctx.logout().catch(errorToast) }, '↩ Çıkış yap'),
+        h('button', { class: 'btn', type: 'button', onclick: changePassword }, icon('lock'), 'Şifre değiştir'),
+        h('button', { class: 'btn', type: 'button', onclick: () => ctx.logout().catch(errorToast) }, icon('log-out'), 'Çıkış yap'),
         h('span', { class: 'spacer' }),
         h('button', { class: 'btn btn-danger', type: 'button', onclick: deleteAccount }, 'Hesabı sil')));
 
@@ -180,12 +210,15 @@ export async function render(root, ctx) {
       h('div', { class: 'page-head' }, h('div', {}, h('h1', {}, 'Profil ve hedefler'),
         h('p', { class: 'muted' }, 'Bilgilerin kalori ve makro hedeflerini hesaplamak için kullanılır.'))),
       h('div', { class: 'stack' },
-        setup ? alertBox('good', '👋', h('b', {}, 'Hoş geldin! '), 'Kişisel kalori hedefini hesaplayabilmemiz için birkaç bilgiyi doldur. Ardından ilk kilonu gireceksin.') : null,
+        setup ? alertBox('good', null, h('b', {}, 'Hoş geldin! '), 'Kişisel kalori hedefini hesaplayabilmemiz için birkaç bilgiyi doldur. Ardından ilk kilonu gireceksin.') : null,
         ctx.loginRequired && !data.user.phone ? alertBox('info', '📞', 'Profiline telefon numaranı ekle (aşağıdaki Kişisel bilgiler bölümünde).') : null,
         targetsCard,
         form,
+        privacyCard,
+        themeCard,
         foodsCard,
         accountCard));
+    if (ctx.params.bolum === 'gizlilik') setTimeout(() => privacyCard?.scrollIntoView({ behavior: 'smooth', block: 'start' }), 60);
   }
 
   function changePassword() {
@@ -195,7 +228,7 @@ export async function render(root, ctx) {
       async onSubmit() {
         try {
           await api('/auth/password', { method: 'POST', body: { current: current.value, next: next.value } });
-          toast('Şifren değiştirildi ✓');
+          toast('Şifren değiştirildi');
           return true;
         } catch (err) {
           errorToast(err);
@@ -208,7 +241,7 @@ export async function render(root, ctx) {
   function deleteAccount() {
     const pw = h('input', { type: 'password', autocomplete: 'current-password', required: true });
     formDialog('Hesabı sil', h('div', { class: 'stack' },
-      alertBox('danger', '⚠️', 'Tüm kayıtların, ölçümlerin ve fotoğrafların kalıcı olarak silinir. Bu işlem geri alınamaz.'),
+      alertBox('danger', null, 'Tüm kayıtların, ölçümlerin, antrenmanların, arkadaşlıkların ve mesajların kalıcı olarak silinir. Bu işlem geri alınamaz.'),
       field('Onay için şifren', pw)), {
       okText: 'Hesabımı kalıcı olarak sil',
       async onSubmit() {

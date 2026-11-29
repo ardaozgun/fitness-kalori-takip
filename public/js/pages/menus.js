@@ -4,7 +4,7 @@
  */
 import { api } from '../api.js';
 import {
-  h, mount, MEALS, mealForNow, fmt0, fmt1, toast, errorToast, confirmDialog, loading, alertBox,
+  h, mount, MEALS, mealForNow, fmt0, fmt1, toast, errorToast, confirmDialog, loading, alertBox, icon,
 } from '../ui.js';
 import { createAddPanel } from '../components/add-panel.js';
 
@@ -14,13 +14,13 @@ export async function render(root, ctx) {
 
   const editorWrap = h('div');
   const listWrap = h('div', { class: 'stack' });
-  const newBtn = h('button', { class: 'btn btn-primary', type: 'button', onclick: () => openEditor(null) }, '+ Yeni menü');
+  const newBtn = h('button', { class: 'btn btn-primary', type: 'button', onclick: () => openEditor(null) }, icon('plus'), 'Yeni menü');
 
   mount(root,
     h('div', { class: 'page-head' },
       h('div', {},
         h('h1', {}, 'Menülerim'),
-        h('p', { class: 'muted' }, 'Sık yediğin yemekleri malzemeleri ve miktarlarıyla bir kez kaydet; Kalori sayfasında "⭐ Menülerim" sekmesinden tek dokunuşla ekle.')),
+        h('p', { class: 'muted' }, 'Sık yediğin yemekleri malzemeleri ve miktarlarıyla bir kez kaydet; Kalori sayfasında "Menülerim" sekmesinden tek dokunuşla ekle.')),
       newBtn),
     h('div', { class: 'stack' }, editorWrap, listWrap));
 
@@ -70,11 +70,11 @@ export async function render(root, ctx) {
   function drawList() {
     if (!menus.length) {
       listWrap.replaceChildren(h('div', { class: 'card empty' },
-        h('div', { class: 'big' }, '⭐'),
-        h('p', {}, 'Henüz kayıtlı menün yok.'),
+        h('div', { class: 'empty-ico' }, icon('bookmark')),
+        h('div', { class: 'empty-title' }, 'Henüz kayıtlı menün yok'),
         h('p', { class: 'small muted', style: { margin: '6px 0 14px' } },
           'Örnek: "Yulaflı kahvaltı" → 50 gr yulaf, 200 ml süt, 1 adet muz. Bir kez kaydet, her sabah tek dokunuşla ekle.'),
-        editor ? null : h('button', { class: 'btn btn-primary', type: 'button', onclick: () => openEditor(null) }, '+ İlk menünü oluştur')));
+        editor ? null : h('button', { class: 'btn btn-primary', type: 'button', onclick: () => openEditor(null) }, icon('plus'), 'İlk menünü oluştur')));
       return;
     }
     const meal = mealForNow();
@@ -82,7 +82,7 @@ export async function render(root, ctx) {
     listWrap.replaceChildren(...menus.map((m) => h('div', { class: 'card menu-card' },
       h('div', { class: 'card-head' },
         h('div', {},
-          h('h2', {}, `⭐ ${m.name}`),
+          h('h2', {}, m.name),
           h('div', { class: 'sub' }, `${m.items.length} malzeme · 1 porsiyon = ${fmt0(m.totals.grams)} g`)),
         h('div', { class: 'menu-kcal num' }, `${fmt0(m.totals.kcal)} kcal`)),
       h('div', { class: 'macro-line' },
@@ -95,8 +95,8 @@ export async function render(root, ctx) {
         return h('li', {}, h('span', { class: 'nm' }, i.name), h('span', { class: 'am muted' }, amount), h('span', { class: 'kc num' }, `${fmt0(kcal)} kcal`));
       })),
       h('div', { class: 'row', style: { marginTop: '12px' } },
-        h('a', { class: 'btn btn-primary btn-sm', href: `#/ekle?meal=${meal}&menu=${m.id}` }, `➕ ${mealLabel} bölümüne ekle`),
-        h('button', { class: 'btn btn-sm', type: 'button', onclick: () => openEditor(m) }, '✎ Düzenle'),
+        h('a', { class: 'btn btn-primary btn-sm', href: `#/ekle?meal=${meal}&menu=${m.id}` }, `${mealLabel} bölümüne ekle`),
+        h('button', { class: 'btn btn-sm', type: 'button', onclick: () => openEditor(m) }, 'Düzenle'),
         h('span', { class: 'spacer' }),
         h('button', { class: 'btn btn-sm btn-ghost btn-danger', type: 'button', onclick: () => remove(m) }, 'Sil')))));
   }
@@ -107,7 +107,7 @@ export async function render(root, ctx) {
     if (ctx.params.yeni === '1' || !menus.length) openEditor(null);
     drawList();
   } catch (err) {
-    listWrap.replaceChildren(alertBox('danger', '⚠️', err.message));
+    listWrap.replaceChildren(alertBox('danger', null, err.message));
   }
 
   return () => closeEditor();

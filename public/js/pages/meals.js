@@ -5,12 +5,12 @@
 import { api } from '../api.js';
 import {
   h, mount, MEALS, mealForNow, todayStr, addDays, relativeDay, fmt0, fmt1, toast, errorToast, confirmDialog,
-  formDialog, field, parseNum, progressBar, fmtFullDate,
+  formDialog, field, parseNum, progressBar, fmtFullDate, icon,
 } from '../ui.js';
 import { macroBars } from './dashboard.js';
 import { createAddPanel } from '../components/add-panel.js';
 
-const SOURCE_ICON = { photo: '📷', ai_text: '🤖', manual: '' };
+const SOURCE_BADGE = { photo: 'fotoğraf', ai_text: 'yapay zeka' };
 const DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
 const STRIP_DAYS = 14;
 const weekdayShort = new Intl.DateTimeFormat('tr-TR', { weekday: 'short', timeZone: 'UTC' });
@@ -99,7 +99,9 @@ export async function render(root, ctx) {
       h('div', {},
         h('h1', {}, 'Kalori'),
         h('p', { class: 'muted' }, date === today ? `Bugün · ${fmtFullDate(date)}` : `${relativeDay(date)} · ${fmtFullDate(date)}`)),
-      date !== today ? h('button', { class: 'btn btn-sm', type: 'button', onclick: () => goTo(today) }, '↩ Bugüne dön') : null,
+      h('div', { class: 'row' },
+        date !== today ? h('button', { class: 'btn btn-sm', type: 'button', onclick: () => goTo(today) }, icon('rotate-ccw'), 'Bugüne dön') : null,
+        h('a', { class: 'btn btn-sm', href: '#/menuler' }, icon('bookmark'), 'Menülerim')),
     ].filter(Boolean));
 
     const input = h('input', { type: 'date', value: date, max: today, 'aria-label': 'Tarih seç', onchange: (e) => goTo(e.target.value) });
@@ -121,9 +123,9 @@ export async function render(root, ctx) {
 
     dateCard.replaceChildren(
       h('div', { class: 'date-nav' },
-        h('button', { class: 'btn btn-icon', type: 'button', 'aria-label': 'Önceki gün', onclick: () => goTo(addDays(date, -1)) }, '‹'),
+        h('button', { class: 'btn btn-icon', type: 'button', 'aria-label': 'Önceki gün', onclick: () => goTo(addDays(date, -1)) }, icon('chevron-left')),
         input,
-        h('button', { class: 'btn btn-icon', type: 'button', 'aria-label': 'Sonraki gün', disabled: date >= today, onclick: () => goTo(addDays(date, 1)) }, '›'),
+        h('button', { class: 'btn btn-icon', type: 'button', 'aria-label': 'Sonraki gün', disabled: date >= today, onclick: () => goTo(addDays(date, 1)) }, icon('chevron-right')),
         h('span', { class: 'small muted date-hint' }, 'Eski günlerde ne yediğini görmek için bir gün seç')),
       stripEl,
     );
@@ -140,7 +142,7 @@ export async function render(root, ctx) {
         h('div', {},
           h('h2', {}, `${fmt0(day.totals.kcal)} / ${fmt0(t.calorie_goal)} kcal`),
           h('div', { class: 'sub' }, remaining >= 0 ? `${fmt0(remaining)} kcal kaldı` : `${fmt0(-remaining)} kcal hedefin üzerinde`)),
-        h('div', { class: 'meal-mini' }, MEALS.map((m) => h('span', {}, `${m.emoji} ${fmt0(day.by_meal[m.key].kcal)}`)))),
+        h('div', { class: 'meal-mini' }, MEALS.map((m) => h('span', { title: m.label }, `${m.label} ${fmt0(day.by_meal[m.key].kcal)}`)))),
       progressBar(day.totals.kcal, t.calorie_goal, 'var(--brand)'),
       h('details', { class: 'macro-details' },
         h('summary', {}, `Makrolar · P ${fmt0(day.totals.protein_g)} g · K ${fmt0(day.totals.carbs_g)} g · Y ${fmt0(day.totals.fat_g)} g`),
@@ -151,7 +153,7 @@ export async function render(root, ctx) {
   /* ── Öğün bölümleri ── */
   function editEntry(entry) {
     const grams = h('input', { type: 'number', inputmode: 'decimal', min: '0.1', step: 'any', value: String(entry.grams), required: true });
-    const meal = h('select', {}, MEALS.map((m) => h('option', { value: m.key }, `${m.emoji} ${m.label}`)));
+    const meal = h('select', {}, MEALS.map((m) => h('option', { value: m.key }, m.label)));
     meal.value = entry.meal;
     const dayInput = h('input', { type: 'date', value: entry.date, max: today });
     formDialog(entry.name, h('div', { class: 'stack' },
@@ -195,7 +197,7 @@ export async function render(root, ctx) {
       const isOpen = panel?.meal === m.key;
       sections[m.key].replaceChildren(...[
         h('div', { class: 'meal-card-head' },
-          h('span', { class: 'meal-emoji', 'aria-hidden': 'true' }, m.emoji),
+          h('span', { class: `ico-tile tone-${m.tone}` }, icon(m.icon)),
           h('div', { class: 'meal-title' },
             h('h2', {}, m.label),
             h('div', { class: 'small muted' }, m.hint)),
@@ -203,16 +205,16 @@ export async function render(root, ctx) {
           isOpen ? null : h('button', {
             class: 'btn btn-primary btn-sm', type: 'button', 'aria-label': `${m.label} bölümüne ekle`,
             onclick: () => openPanel(m.key),
-          }, '+ Ekle')),
+          }, icon('plus'), 'Ekle')),
         mealPhotos.length ? h('div', { class: 'thumbs' }, mealPhotos.map((src) => h('img', { src, alt: `${m.label} fotoğrafı` }))) : null,
         list.length
           ? h('div', { class: 'entry-list' }, list.map((e) => h('div', { class: 'entry' },
             h('div', { class: 'info' },
-              h('div', { class: 'name' }, SOURCE_ICON[e.source] ? `${SOURCE_ICON[e.source]} ` : '', e.name),
+              h('div', { class: 'name' }, e.name, SOURCE_BADGE[e.source] ? h('span', { class: 'badge info', style: { marginLeft: '6px' } }, SOURCE_BADGE[e.source]) : null),
               h('div', { class: 'meta num' }, `${e.portion_label && !/^\d+([.,]\d+)? g$/.test(e.portion_label) ? `${e.portion_label} · ` : ''}${fmt0(e.grams)} g · P ${fmt1(e.protein_g)} · K ${fmt1(e.carbs_g)} · Y ${fmt1(e.fat_g)}`)),
             h('span', { class: 'kcal num' }, `${fmt0(e.kcal)} kcal`),
-            h('button', { class: 'btn btn-icon btn-ghost', type: 'button', title: 'Düzenle', 'aria-label': `${e.name} düzenle`, onclick: () => editEntry(e) }, '✎'),
-            h('button', { class: 'btn btn-icon btn-ghost btn-danger', type: 'button', title: 'Sil', 'aria-label': `${e.name} sil`, onclick: () => removeEntry(e) }, '✕'))))
+            h('button', { class: 'btn btn-icon btn-ghost', type: 'button', title: 'Düzenle', 'aria-label': `${e.name} düzenle`, onclick: () => editEntry(e) }, icon('pencil')),
+            h('button', { class: 'btn btn-icon btn-ghost btn-danger', type: 'button', title: 'Sil', 'aria-label': `${e.name} sil`, onclick: () => removeEntry(e) }, icon('trash')))))
           : isOpen ? null : h('p', { class: 'small muted empty-meal' }, date === today ? 'Henüz bir şey eklenmedi.' : 'Bu gün bu bölüme kayıt yok.'),
         isOpen ? panel.el : null,
       ].filter(Boolean));

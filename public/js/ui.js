@@ -1,4 +1,5 @@
 /** DOM ve biçimlendirme yardımcıları. Kullanıcı verisi her zaman textContent ile basılır. */
+import { ICONS } from './icons.js';
 
 export function h(tag, props = {}, ...children) {
   const el = document.createElement(tag);
@@ -31,6 +32,83 @@ export function s(tag, attrs = {}, ...children) {
   return el;
 }
 
+/** Lucide simgesi (yalnızca sabit simge tanımları innerHTML ile basılır; kullanıcı verisi asla) */
+export function icon(name, { size, cls = '', label } = {}) {
+  const el = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+  el.setAttribute('viewBox', '0 0 24 24');
+  el.setAttribute('fill', 'none');
+  el.setAttribute('stroke', 'currentColor');
+  el.setAttribute('stroke-width', '2');
+  el.setAttribute('stroke-linecap', 'round');
+  el.setAttribute('stroke-linejoin', 'round');
+  el.setAttribute('class', `icon ${cls}`.trim());
+  if (size) {
+    el.setAttribute('width', size);
+    el.setAttribute('height', size);
+  }
+  if (label) {
+    el.setAttribute('role', 'img');
+    el.setAttribute('aria-label', label);
+  } else {
+    el.setAttribute('aria-hidden', 'true');
+  }
+  el.innerHTML = ICONS[name] || ICONS.circle || '';
+  return el;
+}
+
+/** Renkli yuvarlatılmış simge kutusu: tone = brand | blue | green | orange | pink | amber | violet | gray */
+export function iconTile(name, tone = 'brand', size = 'md') {
+  return h('span', { class: `ico-tile tone-${tone} ${size}` }, icon(name));
+}
+
+/** Boş durum: simge + başlık + açıklama + isteğe bağlı eylem */
+export function emptyState(iconName, title, text, ...actions) {
+  return h('div', { class: 'empty' },
+    h('div', { class: 'empty-ico' }, icon(iconName)),
+    title ? h('div', { class: 'empty-title' }, title) : null,
+    text ? h('p', { class: 'muted small' }, text) : null,
+    actions.length ? h('div', { class: 'row', style: { justifyContent: 'center', marginTop: '12px' } }, ...actions) : null);
+}
+
+/**
+ * Hareketin mini animasyonu: başlangıç ve bitiş karesi sırayla, yumuşak geçişle oynar.
+ * Tek kare varsa sabit görsel; hiç yoksa simge.
+ */
+export function exerciseAnim(frames = [], { size = 'md', alt = '' } = {}) {
+  if (!frames.length) return h('div', { class: `ex-anim ${size} no-img`, 'aria-hidden': 'true' }, icon('dumbbell'));
+  return h('div', { class: `ex-anim ${size}${frames.length > 1 ? ' play' : ''}`, role: 'img', 'aria-label': alt || 'Hareket görseli' },
+    ...frames.slice(0, 2).map((src, i) => h('img', { src, alt: '', loading: 'lazy', decoding: 'async', draggable: 'false', class: i ? 'f2' : 'f1' })));
+}
+
+/** Kullanıcıya göre sabit renkli avatar */
+export function avatar(name, id = 0, size = '') {
+  const hue = (Number(id) * 67 + 220) % 360;
+  return h('span', { class: `avatar ${size}`.trim(), style: { '--av-h': String(hue) } }, initials(name));
+}
+
+/** "az önce", "5 dk önce", "3 sa önce", "dün", "12 Mar" */
+export function timeAgo(iso) {
+  if (!iso) return '';
+  const t = new Date(iso).getTime();
+  const diff = Math.max(0, Date.now() - t);
+  const min = Math.floor(diff / 60_000);
+  if (min < 1) return 'az önce';
+  if (min < 60) return `${min} dk önce`;
+  const hr = Math.floor(min / 60);
+  if (hr < 24) return `${hr} sa önce`;
+  const days = Math.floor(hr / 24);
+  if (days === 1) return 'dün';
+  if (days < 7) return `${days} gün önce`;
+  return new Intl.DateTimeFormat('tr-TR', { day: 'numeric', month: 'short' }).format(new Date(t));
+}
+
+/** Son görülme: 3 dk içinde sinyal geldiyse çevrimiçi */
+export function presence(iso) {
+  if (!iso) return { online: false, text: 'Henüz görülmedi' };
+  const online = Date.now() - new Date(iso).getTime() < 3 * 60_000;
+  return { online, text: online ? 'Çevrimiçi' : `Son görülme ${timeAgo(iso)}` };
+}
+
 export function mount(root, ...children) {
   root.replaceChildren();
   append(root, children);
@@ -38,7 +116,8 @@ export function mount(root, ...children) {
 
 export function toast(message, type = 'ok') {
   const wrap = document.getElementById('toasts');
-  const el = h('div', { class: `toast${type === 'error' ? ' error' : ''}`, role: type === 'error' ? 'alert' : 'status' }, message);
+  const el = h('div', { class: `toast${type === 'error' ? ' error' : ''}`, role: type === 'error' ? 'alert' : 'status' },
+    icon(type === 'error' ? 'alert' : 'circle-check'), h('span', {}, String(message).replace(/\s*✓$/, '')));
   wrap.append(el);
   setTimeout(() => el.remove(), type === 'error' ? 5000 : 2800);
 }
@@ -88,10 +167,10 @@ export function relativeDay(d) {
 }
 
 export const MEALS = [
-  { key: 'breakfast', label: 'Sabah', hint: 'Kahvaltı', emoji: '🍳' },
-  { key: 'lunch', label: 'Öğlen', hint: 'Öğle yemeği', emoji: '🥗' },
-  { key: 'dinner', label: 'Akşam', hint: 'Akşam yemeği', emoji: '🍲' },
-  { key: 'snack', label: 'Diğer', hint: 'Atıştırmalıklar ve ara öğünler', emoji: '🍪' },
+  { key: 'breakfast', label: 'Sabah', hint: 'Kahvaltı', emoji: '🍳', icon: 'sunrise', tone: 'amber' },
+  { key: 'lunch', label: 'Öğlen', hint: 'Öğle yemeği', emoji: '🥗', icon: 'sun', tone: 'orange' },
+  { key: 'dinner', label: 'Akşam', hint: 'Akşam yemeği', emoji: '🍲', icon: 'moon', tone: 'violet' },
+  { key: 'snack', label: 'Diğer', hint: 'Atıştırmalıklar ve ara öğünler', emoji: '🍪', icon: 'cookie', tone: 'pink' },
 ];
 export const MEAL_LABEL = Object.fromEntries(MEALS.map((m) => [m.key, m.label]));
 
@@ -132,8 +211,10 @@ export function loading(text = 'Yükleniyor…') {
   return h('div', { class: 'loading-block' }, h('span', { class: 'spinner' }), text);
 }
 
-export function alertBox(type, icon, ...content) {
-  return h('div', { class: `alert ${type}` }, h('span', { class: 'ico', 'aria-hidden': 'true' }, icon), h('div', {}, ...content));
+const ALERT_ICON = { info: 'info', warn: 'alert', good: 'circle-check', danger: 'alert' };
+/** Uyarı kutusu; ikinci parametre geriye uyumluluk için durur, simge türe göre seçilir */
+export function alertBox(type, _legacyIcon, ...content) {
+  return h('div', { class: `alert ${type}` }, h('span', { class: 'ico' }, icon(ALERT_ICON[type] || 'info')), h('div', {}, ...content));
 }
 
 /** Basit onay penceresi */

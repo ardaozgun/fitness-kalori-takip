@@ -47,7 +47,7 @@ export async function render(root) {
       const data = await api(`/analytics?days=${lastRange}&end=${todayStr()}`);
       draw(data);
     } catch (err) {
-      body.replaceChildren(alertBox('danger', '⚠️', err.message));
+      body.replaceChildren(alertBox('danger', null, err.message));
     }
   }
 
@@ -63,7 +63,7 @@ export async function render(root) {
     const kpis = h('div', { class: 'stat-tiles' },
       stat('Ortalama kalori', fmt0(a.averages?.kcal), a.averages ? 'kcal/gün' : null,
         avgDiff !== null ? `Hedefe göre ${signed(avgDiff, fmt0)} kcal` : 'Kayıt yok'),
-      stat('Kayıtlı gün', `${a.logged_days}/${days}`, null, a.streak ? `🔥 ${a.streak} günlük seri` : 'Seri yok'),
+      stat('Kayıtlı gün', `${a.logged_days}/${days}`, null, a.streak ? `${a.streak} günlük seri 🔥` : 'Seri yok'),
       stat('Hedefte geçen gün', onTargetPct !== null ? `%${onTargetPct}` : '—', null,
         a.logged_days ? `${a.adherence.on_target} hedefte · ${a.adherence.over} fazla · ${a.adherence.under} az` : '±%10 aralığı'),
       stat('Ortalama protein', fmt0(a.averages?.protein), a.averages ? 'g/gün' : null,

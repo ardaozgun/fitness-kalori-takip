@@ -1,7 +1,7 @@
 import { api } from '../api.js';
 import {
   h, mount, field, todayStr, fmt0, fmt1, fmt2, signed, toast, errorToast, confirmDialog, parseNum, stat, alertBox, fmtShortDate,
-  fmtFullDate,
+  fmtFullDate, icon, emptyState,
 } from '../ui.js';
 import { makeChart, axes, colors, referenceLine, chartsAvailable } from '../charts.js';
 
@@ -98,7 +98,7 @@ export async function render(root, ctx) {
         return;
       }
       inputs.body_fat_pct.value = (Math.round(v * 10) / 10).toString();
-      navyInfo.replaceChildren(alertBox('good', '🧮', `US Navy yöntemiyle tahmini yağ oranın: %${fmt1(v)}. Yağ oranı alanına yazıldı.`));
+      navyInfo.replaceChildren(alertBox('good', null, `US Navy yöntemiyle tahmini yağ oranın: %${fmt1(v)}. Yağ oranı alanına yazıldı.`));
     }
 
     const form = h('form', { class: 'stack' },
@@ -108,7 +108,7 @@ export async function render(root, ctx) {
         h('div', { class: 'wide' }, field('Not', note))),
       h('div', { class: 'row' },
         h('button', { class: 'btn btn-primary', type: 'submit' }, 'Ölçümü kaydet'),
-        h('button', { class: 'btn', type: 'button', onclick: calcNavy }, '🧮 Yağ oranını hesapla (US Navy)'),
+        h('button', { class: 'btn', type: 'button', onclick: calcNavy }, 'Yağ oranını hesapla (US Navy)'),
         h('button', { class: 'btn btn-ghost', type: 'button', onclick: () => { fill(null); navyInfo.replaceChildren(); } }, 'Temizle')),
       navyInfo,
       h('p', { class: 'small muted' },
@@ -119,7 +119,7 @@ export async function render(root, ctx) {
       for (const [key] of FIELDS) body[key] = parseNum(inputs[key].value);
       try {
         await api('/body', { method: 'POST', body });
-        toast('Ölçüm kaydedildi ✓');
+        toast('Ölçüm kaydedildi');
         await reload();
       } catch (err) {
         errorToast(err);
@@ -165,7 +165,7 @@ export async function render(root, ctx) {
           h('td', { class: 'num' }, fmt1(r.neck_cm)),
           h('td', { style: { maxWidth: '200px', overflow: 'hidden', textOverflow: 'ellipsis' } }, r.note || ''),
           h('td', {},
-            h('button', { class: 'btn btn-icon btn-ghost', type: 'button', title: 'Düzenle', onclick: () => { fill(r); form.scrollIntoView({ behavior: 'smooth' }); } }, '✎'),
+            h('button', { class: 'btn btn-icon btn-ghost', type: 'button', title: 'Düzenle', onclick: () => { fill(r); form.scrollIntoView({ behavior: 'smooth' }); }, 'aria-label': 'Düzenle' }, icon('pencil')),
             h('button', {
               class: 'btn btn-icon btn-ghost btn-danger', type: 'button', title: 'Sil',
               onclick: async () => {
@@ -178,8 +178,8 @@ export async function render(root, ctx) {
                   errorToast(err);
                 }
               },
-            }, '✕')))))))
-      : h('div', { class: 'empty' }, h('div', { class: 'big' }, '📏'), 'Henüz ölçüm yok.');
+            }, icon('trash'))))))))
+      : emptyState('ruler', 'Henüz ölçüm yok', 'Kilonu ve istersen yağ oranını, bel/boyun ölçülerini yukarıdan gir.');
 
     mount(root,
       h('div', { class: 'page-head' },

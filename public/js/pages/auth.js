@@ -1,5 +1,5 @@
 import { api } from '../api.js';
-import { h, mount, field, errorToast, toast } from '../ui.js';
+import { h, mount, field, errorToast, toast, icon, iconTile } from '../ui.js';
 
 /** Tarayıcının bildirdiği cihaz modeli/sürümü (Chrome/Android'de vardır; yoksa boş) */
 async function deviceHint() {
@@ -38,7 +38,7 @@ export async function render(root, ctx) {
     h('div', { class: 'pw-wrap' }, field('Şifre', password), showPw),
     submit,
     isRegister ? h('p', { class: 'tiny muted', style: { textAlign: 'center' } },
-      'Kayıt olarak hesap bilgilerinin (ad, e-posta, telefon), girdiğin kayıtların (yemek, kilo, ölçüler), hangi cihazlardan girdiğinin ve sitede geçirdiğin sürenin saklanacağını ve site yöneticisi tarafından görülebileceğini kabul etmiş olursun.') : null);
+      'Kayıt olarak hesap bilgilerinin (ad, e-posta, telefon), girdiğin kayıtların (yemek, antrenman, kilo, ölçüler), hangi cihazlardan girdiğinin ve sitede geçirdiğin sürenin saklanacağını ve site yöneticisi tarafından görülebileceğini kabul etmiş olursun. Mesaj içeriklerin yönetici panelinde gösterilmez.') : null);
 
   form.addEventListener('submit', async (e) => {
     e.preventDefault();
@@ -62,21 +62,19 @@ export async function render(root, ctx) {
   mount(root, h('div', { class: 'auth-wrap' },
     h('div', { class: 'auth-card' },
       h('div', { class: 'auth-hero' },
-        h('div', { class: 'logo-mark', 'aria-hidden': 'true' }, '🥗'),
-        h('h1', {}, isRegister ? 'Aramıza katıl' : 'Tekrar hoş geldin'),
-        h('p', { class: 'muted' }, 'Kalorini, makrolarını, kilonu ve yağ oranını tek yerden takip et.')),
+        h('div', { class: 'logo-mark', 'aria-hidden': 'true' }, icon('activity')),
+        h('h1', {}, isRegister ? 'FitTakip\'e katıl' : 'Tekrar hoş geldin'),
+        h('p', { class: 'muted' }, 'Antrenmanını, kalorini ve kilonu tek yerden takip et; arkadaşlarınla birlikte motive ol.')),
       h('div', { class: 'card' },
         h('div', { class: 'tabs', role: 'tablist' },
           h('button', { type: 'button', class: isRegister ? '' : 'active', onclick: () => ctx.navigate('/giris') }, 'Giriş yap'),
           h('button', { type: 'button', class: isRegister ? 'active' : '', onclick: () => ctx.navigate('/kayit') }, 'Kayıt ol')),
         form),
       h('div', { class: 'auth-features' },
-        h('div', {}, '📷', h('span', {}, ctx.aiEnabled
-          ? 'Tabağının fotoğrafını çek, yapay zeka yemekleri ve gramajı tahmin etsin.'
-          : 'Yakında: tabağının fotoğrafını çek, yemekler ve gramajlar otomatik bulunsun.')),
-        h('div', {}, '✍️', h('span', {}, '"2 dilim rkmek" yazsan bile ekmek olduğunu anlar.')),
-        h('div', {}, '📊', h('span', {}, 'Kilo, yağ oranı ve kalori trendlerini detaylı analizlerle izle.')),
-        h('div', {}, '📱', h('span', {}, 'Telefonda ve bilgisayarda aynı e-posta ve şifreyle gir; kayıtların ikisinde de görünür.')),
-        h('div', {}, '🔒', h('span', {}, 'Verilerini diğer üyeler göremez.'))))));
+        h('div', {}, iconTile('dumbbell', 'brand', 'sm'), h('span', {}, 'Antrenman programını oluştur, setlerini kaydet, rekorlarını izle — 100+ görselli hareket.')),
+        h('div', {}, iconTile('utensils', 'orange', 'sm'), h('span', {}, 'Kalori ve makro takibi: "2 dilim rkmek" yazsan bile ekmek olduğunu anlar.')),
+        h('div', {}, iconTile('users', 'violet', 'sm'), h('span', {}, 'Arkadaşlarını ekle, mesajlaş, haftalık liderlik tablosunda yarış.')),
+        h('div', {}, iconTile('chart-line', 'blue', 'sm'), h('span', {}, 'Kilo, yağ oranı ve kalori trendlerini detaylı analizlerle izle.')),
+        h('div', {}, iconTile('smartphone', 'green', 'sm'), h('span', {}, 'Telefonda ve bilgisayarda aynı hesapla gir; kayıtların her yerde.'))))));
   (isRegister ? name : email).focus();
 }

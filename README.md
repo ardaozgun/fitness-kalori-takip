@@ -1,9 +1,40 @@
-# 🥗 Kalori Takip
+# FitTakip
 
-Kalori, makro, kilo ve vücut yağ oranı takip uygulaması. Her kullanıcı kendi hesabıyla giriş yapar ve yalnızca kendi verisini görür.
+Antrenman, kalori, makro, kilo ve vücut yağ oranı takip uygulaması. Arkadaş ekleme ve sohbet özellikleri de var. Her kullanıcı kendi hesabıyla giriş yapar. Arkadaşları yalnızca onun paylaşmayı seçtiği verileri görür.
 
 ## Özellikler
 
+- **Antrenman:**
+  - **Programlarım:** kendi programını oluştur. Programa ad ve açıklama verirsin, en fazla 7 gün eklersin. Her harekete set, tekrar, kilo, dinlenme süresi ve not yazarsın. Hareketlerin sırasını değiştirebilirsin.
+  - **Hazır programlar:** Tam vücut, İtiş/Çekiş/Bacak, Üst/Alt, Evde ağırlıksız ve Kardiyo. Tek dokunuşla programlarına eklenir ve istediğin gibi düzenlenir.
+  - **Hareket kütüphanesi:** 100'den fazla hareket var. Her hareketin **mini animasyonu** (başlangıç ve bitiş pozisyonu sırayla oynar), kas grubu, ekipmanı ve Türkçe ipucu gösterilir. Yazım hatalı arama da çalışır ("benc pres" → Bench Press). Listede olmayan bir hareketi kendi adıyla ekleyebilirsin.
+  - **Antrenman kaydı:**
+    - Bir program gününden "Başla"ya bas ya da serbest antrenman aç.
+    - Her seti kilo ve tekrarla gir, ✓ ile işaretle. Kardiyoda dakika ve km girilir.
+    - "Geçen sefer" değerleri otomatik dolar.
+    - Set bitince **dinlenme sayacı** başlar (±15 sn, atla); telefon titrer.
+    - Geçen süre ve toplam hacim üstte görünür.
+    - Sayfa yenilense ya da kapansa bile devam eden antrenman kaybolmaz.
+  - **İlerleme:**
+    - son 12 haftanın antrenman sayıları
+    - geçmiş antrenmanlar (detay, düzenle, tekrarla, sil)
+    - **kişisel rekorlar** (en iyi set ve tahmini 1 tekrar maksimum)
+    - yeni rekor kırınca bildirim
+- **Arkadaşlar:**
+  - Arkadaşını **üye numarasıyla** (#003) ya da e-postasıyla ekle. İstekler kabul edilebilir, reddedilebilir ya da iptal edilebilir. Karşılıklı istek gönderilirse doğrudan arkadaş olursunuz.
+  - **Arkadaş akışı:** arkadaşların son 14 günde yaptığı antrenmanlar.
+  - **Haftanın liderleri:** antrenman sayısına göre haftalık sıralama.
+  - **Arkadaş profili:** bugün yedikleri, son 7 günün kalorisi, kayıt serisi, son antrenmanları, programları ve kilo grafiği. Beğendiğin programı tek dokunuşla kendi programlarına kopyalayabilirsin.
+  - **Gizlilik:** profilde neyin paylaşılacağı seçilir: öğünler, antrenmanlar, kilo. Varsayılan olarak öğünler ve antrenmanlar açık, kilo kapalıdır. Arkadaş olmayan üyeler hiçbir şeyi göremez.
+- **Sohbet:**
+  - Yalnızca arkadaşlar arasında mesajlaşma.
+  - Yeni mesajlar sayfayı yenilemeden birkaç saniyede gelir.
+  - Okunmamış mesaj ve arkadaşlık isteği sayıları menüde rozet olarak görünür.
+  - Okundu bilgisi (✓✓) ve son görülme gösterilir.
+- **Arayüz:**
+  - Masaüstünde üst menü, telefonda alt menü (Panel · Antrenman · + Kalori · Arkadaşlar · Daha).
+  - Üst çubuk **aşağı kaydırınca gizlenir, yukarı kaydırınca geri gelir**.
+  - Açık, koyu ve sistem teması.
 - **Kullanıcı hesabı:** kayıt, giriş, çıkış, şifre değiştirme ve hesabı silme. Veriler kullanıcıya özeldir; bir kullanıcı başkasının kaydını göremez, değiştiremez.
 - **Kalori sayfası:** gün **Sabah**, **Öğlen**, **Akşam** ve **Diğer** (atıştırmalıklar) bölümlerine ayrılır. Her bölümün kendi **+ Ekle** düğmesi vardır. Üstteki tarih seçici ve son 14 günün şeridiyle (her günün toplam kalorisiyle birlikte) eski günlerde ne yediğini görebilir, geçmiş bir güne de kayıt ekleyebilirsin. Ekleme üç yoldan yapılır:
   - 📷 **Fotoğraf:** tabağın fotoğrafını çek veya galeriden seç. Yapay zeka (Claude) yiyecekleri tanır ve her birinin gramını tahmin eder. Sonra gram ya da porsiyonu (dilim, adet, kase…) elle düzeltebilirsin. Fotoğrafın küçük bir önizlemesi günlüğe kaydedilir.
@@ -21,6 +52,7 @@ Kalori, makro, kilo ve vücut yağ oranı takip uygulaması. Her kullanıcı ken
   - hangi cihaz ve tarayıcılardan girdiği, giriş geçmişi ve açık oturumları
   - sitede geçirdiği süre (bugün, 7 gün, 30 gün, toplam ve son 14 günün dakikaları) ve son görülme zamanı
   - profil, hedefler, gün gün yedikleri ve fotoğrafları, vücut ölçümleri, menüleri ve 30 günlük özeti
+  - antrenmanları ve programları, arkadaşları, paylaşım ayarları ve mesaj **sayıları** (mesaj içerikleri yönetim panelinde gösterilmez)
   
   Süre, sayfa açık ve ekranda görünürken dakikada bir sayılır. Şifreler hiçbir zaman gösterilmez. Kayıt formunda kullanıcıya bu durum açıkça yazılır. Yöneticiyi e-postayla belirlemek için `ADMIN_EMAILS=ornek@mail.com` ayarlanabilir; virgülle birden fazla adres yazılabilir. Fotoğrafla eklenen öğünlerin fotoğrafı bölümde görünür.
 - **Vücut ölçümleri:** kilo, yağ oranı, kas kütlesi, su oranı, bel, kalça, boyun, göğüs, kol ve bacak ölçüleri. Bel, boyun ve kalça ölçülerinden **US Navy yöntemiyle yağ oranı** hesaplanır. Ayrıca VKİ, yağsız kütle, yağ kütlesi, FFMI, bel/boy oranı ve ideal kilo aralığı gösterilir.
@@ -132,7 +164,10 @@ Testler şunları kapsar:
 server.js              → giriş noktası (yerelde sunucuyu başlatır, Vercel'e Express uygulamasını verir)
 vercel.json            → Vercel güvenlik başlıkları
 src/
-  create-app.js        → Express API (kimlik doğrulama, kayıtlar, ölçümler, analiz, fotoğraf)
+  create-app.js        → Express API (kimlik doğrulama, kayıtlar, ölçümler, analiz, fotoğraf, yönetim)
+  fitness-social.js    → antrenman programları/kayıtları/rekorlar, arkadaşlar, gizlilik ve sohbet API'si
+  exercises-data.js    → hareket kütüphanesi (Türkçe adlar, eş anlamlılar, ipuçları) ve hazır programlar
+  exercise-images.js   → hangi harekete hangi görsel karelerinin ait olduğu
   auth.js              → scrypt şifre özeti, oturum çerezi, deneme sınırı
   db.js                → veritabanı katmanı (yerelde SQLite, Vercel'de Supabase/PostgreSQL veya Turso) ve şema
   foods-data.js        → Türk mutfağı ağırlıklı besin veritabanı (100 g değerleri + porsiyonlar)
@@ -141,11 +176,17 @@ src/
   nutrition.js         → BMR/TDEE/VKİ/US Navy/hedef hesapları
   analytics.js         → trendler, enerji dengesi, öneriler
   ai.js                → Claude ile fotoğraf ve metin analizi (yapılandırılmış JSON çıktısı)
-public/                → arayüz (bağımlılıksız JavaScript modülleri; public/vendor içinde Chart.js)
+public/                → arayüz (bağımlılıksız JavaScript modülleri)
+  img/hareket/         → hareket görselleri (RepDB)
+  vendor/              → Chart.js, Inter yazı tipi
 test/                  → node:test testleri
 ```
 
 ## Notlar
+
+- **Hareket görselleri:** [RepDB](https://repdb.co) ücretsiz sürümünden alındı ("Exercise data by RepDB (repdb.co)"). Uygulama içinde kullanımı atıfla serbesttir. Görseller ayrı bir veri seti olarak yeniden dağıtılamaz. Lisans metni: `public/img/hareket/LICENSE-RepDB.md`. Atıf bağlantısı uygulamada hareket listesinde ve hareket ayrıntısında görünür.
+- **Simgeler:** [Lucide](https://lucide.dev) (ISC lisansı, `public/vendor/LICENSE-lucide.txt`).
+- **Yazı tipi:** Inter (SIL Open Font License, `public/vendor/fonts/LICENSE-Inter.txt`).
 
 - Besin değerleri yaygın kaynaklardan derlenmiş **yaklaşık** ortalamalardır. Paketli ürünlerde etiketteki değerleri "özel besin" olarak girmek daha doğru sonuç verir.
 - Fotoğraftan gram tahmini yaklaşık bir değerdir. Kaydetmeden önce miktarları kontrol et.
