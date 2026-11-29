@@ -11,6 +11,7 @@ import { parseMealText } from './parser.js';
 import { computeTargets, navyBodyFat, bmi, round, ageFrom, ACTIVITY_LEVELS } from './nutrition.js';
 import { buildAnalytics, latestBody, getProfile, addDays } from './analytics.js';
 import { AIError, sanitizePer100 } from './ai.js';
+import { registerFitnessSocialRoutes, userCleanupStatements } from './fitness-social.js';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const ROOT = path.resolve(here, '..');
@@ -77,6 +78,13 @@ function str(value, label, { min = 0, max = 200 } = {}) {
   if (s.length < min) throw bad(min > 1 ? `${label} en az ${min} karakter olmalı.` : `${label} gerekli.`);
   if (s.length > max) throw bad(`${label} en fazla ${max} karakter olabilir.`);
   return s;
+}
+
+/** Veritabanı zaman damgası → ISO metin (SQLite UTC metni ya da PostgreSQL Date) */
+function isoTime(v) {
+  if (v instanceof Date) return v.toISOString();
+  if (typeof v === 'string' && /^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}$/.test(v)) return `${v.replace(' ', 'T')}Z`; // SQLite UTC
+  return v ?? null;
 }
 
 function customToFood(row) {
@@ -189,7 +197,7 @@ export const LOCAL_USER_EMAIL = 'yerel@kalori.local';
  *   başarısız olduğunda bir sonraki istekte yeniden denenir (sunucusuz ortamda geçici hatalara karşı).
  *   loginRequired: false ise giriş istenmez; tüm istekler tek bir yerel kullanıcıya ait olur.
  */
-export function createApp({ app = express(), db: dbSource, ai, loginRequired = true, adminEmails = [], clock = () => Date.now() }) {
+export function createApp({ app = express(), db: dbSource, ai, loginRequired = true, adminEmails = [], clock = () => Date.now(), authLimit = { windowMs: 15 * 60_000, max: 30 } }) {
   const ADMIN_EMAILS = adminEmails.map((e) => String(e).trim().toLowerCase()).filter(Boolean);
   /** Yönetici: ADMIN_EMAILS tanımlıysa o e-postalar, değilse 1 numaralı üye (#001). Girişsiz modda kimse. */
   const isAdminUser = (u) => loginRequired && Boolean(u) && (ADMIN_EMAILS.length ? ADMIN_EMAILS.includes(String(u.email).toLowerCase()) : u.member_no === 1);
@@ -301,7 +309,7 @@ export function createApp({ app = express(), db: dbSource, ai, loginRequired = t
     next();
   });
 
-  const authLimiter = rateLimiter({ windowMs: 15 * 60_000, max: 30 });
+  const authLimiter = rateLimiter(authLimit);
 
   // ── Kimlik doğrulama ────────────────────────────────────────────────
   const DUMMY_HASH = hashPassword('zamanlama-esitleme');
@@ -378,6 +386,7 @@ export function createApp({ app = express(), db: dbSource, ai, loginRequired = t
     const id = req.user.id;
     // uzak veritabanında yabancı anahtar zinciri garanti olmadığından açıkça silinir
     await db.batch([
+      ...userCleanupStatements(id),
       ['DELETE FROM entries WHERE user_id = ?', id],
       ['DELETE FROM meal_photos WHERE user_id = ?', id],
       ['DELETE FROM custom_foods WHERE user_id = ?', id],
@@ -410,7 +419,7 @@ export function createApp({ app = express(), db: dbSource, ai, loginRequired = t
     req.user.id, date, now, now, now, now]];
     if (req.sessionTokenHash) statements.push(['UPDATE sessions SET last_seen_at = ? WHERE token_hash = ?', now, req.sessionTokenHash]);
     await db.batch(statements);
-    res.json({ ok: true });
+    res.json({ ok: true, ...(await social.socialSummary(req.user.id)) });
   });
 
   // ── Profil & hedefler ───────────────────────────────────────────────
@@ -900,13 +909,13 @@ export function createApp({ app = express(), db: dbSource, ai, loginRequired = t
     res.json(await buildAnalytics(db, req.user.id, { days, end }));
   });
 
+  // ── Antrenman, arkadaşlar ve sohbet ────────────────────────────────
+  const social = registerFitnessSocialRoutes(app, {
+    getDb: () => db, HttpError, bad, str, optNum, isDate, todayLocal, dayPayload, daysSummary, isoTime, LOCAL_USER_EMAIL,
+  });
+
   // ── Yönetim (yalnızca site yöneticisi; salt okunur) ────────────────
   const requireAdmin = (req, _res, next) => next(req.user?.is_admin ? undefined : new HttpError(403, 'Bu sayfa yalnızca site yöneticisine açık.'));
-  const isoTime = (v) => {
-    if (v instanceof Date) return v.toISOString();
-    if (typeof v === 'string' && /^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}$/.test(v)) return `${v.replace(' ', 'T')}Z`; // SQLite UTC
-    return v ?? null;
-  };
   async function adminTarget(req) {
     const u = await db.get('SELECT id, member_no, name, email, phone, created_at FROM users WHERE id = ?', Number(req.params.id));
     if (!u) throw new HttpError(404, 'Üye bulunamadı.');
@@ -927,10 +936,17 @@ export function createApp({ app = express(), db: dbSource, ai, loginRequired = t
           (SELECT COUNT(DISTINCT e.date) FROM entries e WHERE e.user_id = u.id) AS logged_days,
           (SELECT MAX(e.date) FROM entries e WHERE e.user_id = u.id) AS last_entry_date,
           (SELECT b.weight_kg FROM body_metrics b WHERE b.user_id = u.id AND b.weight_kg IS NOT NULL ORDER BY b.date DESC LIMIT 1) AS last_weight_kg,
-          (SELECT COUNT(*) FROM saved_menus m WHERE m.user_id = u.id) AS menu_count
+          (SELECT COUNT(*) FROM saved_menus m WHERE m.user_id = u.id) AS menu_count,
+          (SELECT COUNT(*) FROM workout_sessions w WHERE w.user_id = u.id) AS workout_count,
+          (SELECT MAX(w.date) FROM workout_sessions w WHERE w.user_id = u.id) AS last_workout_date,
+          (SELECT COUNT(*) FROM workout_programs w WHERE w.user_id = u.id) AS program_count,
+          (SELECT COUNT(*) FROM friendships f WHERE f.status = 'accepted' AND (f.requester_id = u.id OR f.addressee_id = u.id)) AS friend_count,
+          (SELECT COUNT(*) FROM messages m WHERE m.sender_id = u.id) AS messages_sent
         FROM users u LEFT JOIN profiles p ON p.user_id = u.id
         ORDER BY u.member_no`),
-      db.get('SELECT (SELECT COUNT(*) FROM entries) AS entries, (SELECT COUNT(*) FROM saved_menus) AS menus, (SELECT COUNT(*) FROM body_metrics) AS body'),
+      db.get(`SELECT (SELECT COUNT(*) FROM entries) AS entries, (SELECT COUNT(*) FROM saved_menus) AS menus, (SELECT COUNT(*) FROM body_metrics) AS body,
+        (SELECT COUNT(*) FROM workout_sessions) AS workouts, (SELECT COUNT(*) FROM messages) AS messages,
+        (SELECT COUNT(*) FROM friendships WHERE status = 'accepted') AS friendships`),
       db.get('SELECT COUNT(DISTINCT user_id) AS n FROM entries WHERE date >= ?', addDays(today, -6)),
     ]);
     const usage = await db.get('SELECT SUM(seconds) AS s, COUNT(DISTINCT user_id) AS n FROM activity WHERE date >= ?', addDays(today, -6));
@@ -943,6 +959,9 @@ export function createApp({ app = express(), db: dbSource, ai, loginRequired = t
         entries: totals?.entries || 0,
         menus: totals?.menus || 0,
         body: totals?.body || 0,
+        workouts: totals?.workouts || 0,
+        messages: totals?.messages || 0,
+        friendships: totals?.friendships || 0,
       },
       users: users.map(({ last_ping: lastPing, ...u }) => ({
         ...u,
@@ -960,7 +979,7 @@ export function createApp({ app = express(), db: dbSource, ai, loginRequired = t
   app.get('/api/admin/users/:id', requireAdmin, async (req, res) => {
     const user = await adminTarget(req);
     const today = isDate(req.query.today) ? req.query.today : todayLocal();
-    const [profile, targets, body, foods, analytics, activityRows, logins, sessions] = await Promise.all([
+    const [profile, targets, body, foods, analytics, activityRows, logins, sessions, fitness] = await Promise.all([
       getProfile(db, user.id),
       targetsFor(user.id),
       db.all('SELECT * FROM body_metrics WHERE user_id = ? ORDER BY date DESC LIMIT 365', user.id),
@@ -969,6 +988,7 @@ export function createApp({ app = express(), db: dbSource, ai, loginRequired = t
       db.all('SELECT date, seconds, last_ping FROM activity WHERE user_id = ? ORDER BY date DESC', user.id),
       db.all('SELECT kind, device, user_agent, created_at FROM logins WHERE user_id = ? ORDER BY id DESC LIMIT 50', user.id),
       db.all('SELECT device, created_at, last_seen_at, expires_at FROM sessions WHERE user_id = ? AND expires_at > ? ORDER BY last_seen_at DESC', user.id, Date.now()),
+      social.adminOverview(user.id),
     ]);
     const secondsSince = (from) => activityRows.filter((r) => r.date >= from).reduce((t, r) => t + Number(r.seconds), 0);
     const byDay = new Map(activityRows.map((r) => [r.date, Number(r.seconds)]));
@@ -993,6 +1013,7 @@ export function createApp({ app = express(), db: dbSource, ai, loginRequired = t
       menus: foods.menus,
       custom_foods: foods.custom,
       usage,
+      ...fitness,
       logins: logins.map((l) => ({ ...l, created_at: isoTime(l.created_at) })),
       sessions: sessions.map((x) => ({
         device: x.device,
@@ -1028,9 +1049,9 @@ export function createApp({ app = express(), db: dbSource, ai, loginRequired = t
   app.delete('/api/admin/demo-users', requireAdmin, async (req, res) => {
     const demo = await db.all('SELECT id FROM users WHERE email LIKE ?', `%@${DEMO_DOMAIN}`);
     for (const { id } of demo) {
-      await db.batch(['entries', 'meal_photos', 'custom_foods', 'saved_menus', 'logins', 'activity', 'body_metrics', 'profiles', 'sessions']
+      await db.batch([...userCleanupStatements(id), ...['entries', 'meal_photos', 'custom_foods', 'saved_menus', 'logins', 'activity', 'body_metrics', 'profiles', 'sessions']
         .map((t) => [`DELETE FROM ${t} WHERE user_id = ?`, id])
-        .concat([['DELETE FROM users WHERE id = ?', id]]));
+        .concat([['DELETE FROM users WHERE id = ?', id]])]);
     }
     res.json({ deleted: demo.length });
   });

@@ -93,17 +93,17 @@ export function requireAuth(req, res, next) {
 }
 
 /** Basit bellek içi deneme sınırlayıcı (giriş/kayıt kaba kuvvete karşı). */
-export function rateLimiter({ windowMs, max }) {
+export function rateLimiter({ windowMs, max, keyOf = (req) => req.ip, message = 'Çok fazla deneme yaptınız. Lütfen biraz bekleyip tekrar deneyin.' }) {
   const hits = new Map();
   return (req, res, next) => {
-    const key = req.ip;
+    const key = keyOf(req);
     const now = Date.now();
     const entry = hits.get(key);
     if (!entry || entry.reset < now) {
       hits.set(key, { count: 1, reset: now + windowMs });
     } else if (++entry.count > max) {
       res.set('Retry-After', String(Math.ceil((entry.reset - now) / 1000)));
-      return res.status(429).json({ error: 'Çok fazla deneme yaptınız. Lütfen biraz bekleyip tekrar deneyin.' });
+      return res.status(429).json({ error: message });
     }
     if (hits.size > 10_000) {
       for (const [k, v] of hits) if (v.reset < now) hits.delete(k);

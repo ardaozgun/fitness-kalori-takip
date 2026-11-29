@@ -51,13 +51,13 @@ before(async () => {
     const { default: pg } = await import('pg');
     const c = new pg.Client({ connectionString: PG_URL });
     await c.connect();
-    await c.query('DROP TABLE IF EXISTS activity, logins, counters, saved_menus, body_metrics, custom_foods, entries, meal_photos, profiles, sessions, users CASCADE');
+    await c.query('DROP TABLE IF EXISTS messages, friendships, workout_sessions, workout_programs, activity, logins, counters, saved_menus, body_metrics, custom_foods, entries, meal_photos, profiles, sessions, users CASCADE');
     await c.end();
   }
   const listen = (app) => new Promise((resolve) => {
     const s = app.listen(0, '127.0.0.1', () => resolve(s));
   });
-  server = await listen(createApp({ db: await freshDb(), ai: createAI({ client: fakeClient, foods: FOODS, model: 'test' }) }));
+  server = await listen(createApp({ db: await freshDb(), ai: createAI({ client: fakeClient, foods: FOODS, model: 'test' }), authLimit: { windowMs: 60_000, max: 1000 } }));
   base = `http://127.0.0.1:${server.address().port}`;
   const prevKey = process.env.ANTHROPIC_API_KEY;
   const prevToken = process.env.ANTHROPIC_AUTH_TOKEN;
@@ -621,4 +621,287 @@ test('Supabase/PostgreSQL adresi seçilir ve sorgular çevrilir', async () => {
   const { toPostgres } = await import('../src/db.js');
   assert.deepEqual(toPostgres('SELECT * FROM t WHERE a = ? AND b IN (?, ?)', [1, 'x', undefined]), { text: 'SELECT * FROM t WHERE a = $1 AND b IN ($2, $3)', values: [1, 'x', null] });
   assert.deepEqual(toPostgres('UPDATE t SET a=@a, b=@b WHERE id=@id AND a<>@a', [{ id: 3, a: true, b: 'y' }]), { text: 'UPDATE t SET a=$1, b=$2 WHERE id=$3 AND a<>$1', values: [1, 'y', 3] });
+});
+
+/* ── Antrenman ─────────────────────────────────────────────────────── */
+const reg = async (api, name, email) => (await api('/auth/register', { method: 'POST', body: { name, email, password: '123456', phone: '0532 111 22 33' } })).data.user;
+
+test('hareket kütüphanesi: yazım hatalı arama, kas grubu filtresi ve görseller', async () => {
+  const api = client();
+  await reg(api, 'Sporcu', 'sporcu@test.com');
+  const search = await api(`/workouts/exercises?q=${encodeURIComponent('benc pres')}`);
+  assert.equal(search.status, 200);
+  assert.equal(search.data.exercises[0].name, 'Bench Press');
+  assert.deepEqual(search.data.exercises[0].frames, ['/img/hareket/bench-press-start.webp', '/img/hareket/bench-press-peak.webp']);
+  assert.equal((await api(`/workouts/exercises?q=${encodeURIComponent('sınav')}`)).data.exercises[0].name, 'Şınav');
+  const legs = await api(`/workouts/exercises?muscle=${encodeURIComponent('Bacak')}`);
+  assert.ok(legs.data.exercises.length > 10 && legs.data.exercises.every((e) => e.muscle === 'Bacak'));
+  const all = await api('/workouts/exercises');
+  assert.ok(all.data.exercises.length >= 100);
+  // görseli olan her hareketin dosyası gerçekten var
+  const { existsSync } = await import('node:fs');
+  for (const e of all.data.exercises) for (const f of e.frames) assert.ok(existsSync(`public${f}`), f);
+  const tpl = await api('/workouts/templates');
+  assert.ok(tpl.data.templates.length >= 5);
+  assert.ok(tpl.data.templates[0].days[0].exercises[0].frames.length > 0);
+});
+
+test('antrenman programları: hazır şablondan, elle, düzenleme ve silme; kullanıcıya özel', async () => {
+  const api = client();
+  const other = client();
+  await reg(api, 'Program', 'program@test.com');
+  await reg(other, 'Başkası', 'baskasi-program@test.com');
+  const fromTpl = await api('/workouts/programs', { method: 'POST', body: { template: 'ppl' } });
+  assert.equal(fromTpl.status, 201);
+  assert.equal(fromTpl.data.program.days.length, 3);
+  assert.equal((await api('/workouts/programs', { method: 'POST', body: { name: 'Boş', days: [{ name: 'A', exercises: [] }] } })).status, 400);
+  assert.equal((await api('/workouts/programs', { method: 'POST', body: { name: 'X', days: [{ exercises: [{ name: 'Squat', sets: 50 }] }] } })).status, 400);
+  const mine = await api('/workouts/programs', {
+    method: 'POST',
+    body: { name: 'Benim programım', days: [{ name: 'Pazartesi', exercises: [{ name: 'squat', sets: 5, reps: '5', weight_kg: 80, rest_sec: 180 }, { name: 'Kendi hareketim', sets: 3, reps: 12 }] }] },
+  });
+  assert.equal(mine.status, 201);
+  const ex = mine.data.program.days[0].exercises;
+  assert.equal(ex[0].muscle, 'Bacak');
+  assert.ok(ex[0].frames.length === 2);
+  assert.equal(ex[1].frames.length, 0);
+  assert.equal(ex[1].reps, '12');
+  const id = mine.data.program.id;
+  assert.equal((await other(`/workouts/programs/${id}`)).status, 404);
+  assert.equal((await other(`/workouts/programs/${id}`, { method: 'PUT', body: { name: 'Hack', days: [{ exercises: [{ name: 'Squat' }] }] } })).status, 404);
+  const upd = await api(`/workouts/programs/${id}`, { method: 'PUT', body: { name: 'Güncel program', days: [{ name: 'A', exercises: [{ name: 'Deadlift', sets: 3, reps: '5' }] }, { name: 'B', exercises: [{ name: 'Barfiks', sets: 3, reps: 'Maks' }] }] } });
+  assert.equal(upd.status, 200);
+  assert.equal(upd.data.program.days.length, 2);
+  assert.equal((await api('/workouts/programs')).data.programs.length, 2);
+  assert.equal((await other('/workouts/programs')).data.programs.length, 0);
+  assert.equal((await other(`/workouts/programs/${id}`, { method: 'DELETE' })).status, 404);
+  assert.equal((await api(`/workouts/programs/${id}`, { method: 'DELETE' })).status, 200);
+  assert.equal((await api('/workouts/programs')).data.programs.length, 1);
+});
+
+test('antrenman kaydı: hacim, rekorlar, haftalık özet ve "geçen sefer"', async () => {
+  const api = client();
+  const other = client();
+  await reg(api, 'Kaldırıcı', 'kaldirici@test.com');
+  await reg(other, 'Diğer', 'diger-kaldirici@test.com');
+  const prog = (await api('/workouts/programs', { method: 'POST', body: { template: 'full-body-3' } })).data.program;
+  const d1 = new Date(Date.now() - 8 * 86_400_000).toISOString().slice(0, 10);
+  assert.equal((await api('/workouts/sessions', { method: 'POST', body: { date: today, exercises: [{ name: 'Squat', sets: [{ reps: 5, weight_kg: 100, done: false }] }] } })).status, 400);
+  const first = await api('/workouts/sessions', {
+    method: 'POST',
+    body: {
+      date: d1, program_id: prog.id, program_name: prog.name, day_name: 'Gün A', duration_min: 55,
+      exercises: [
+        { name: 'Squat', sets: [{ reps: 5, weight_kg: 100 }, { reps: 5, weight_kg: 100 }, { reps: 3, weight_kg: 110, done: false }] },
+        { name: 'Plank', sets: [{ minutes: 1 }] },
+      ],
+    },
+  });
+  assert.equal(first.status, 201);
+  assert.equal(first.data.session.volume_kg, 1000);
+  assert.equal(first.data.session.set_count, 3);
+  assert.deepEqual(first.data.records, []);
+  const second = await api('/workouts/sessions', { method: 'POST', body: { date: today, exercises: [{ name: 'squat', sets: [{ reps: 5, weight_kg: 105 }] }, { name: 'Bench Press', sets: [{ reps: 8, weight_kg: 60 }] }] } });
+  assert.equal(second.status, 201);
+  assert.equal(second.data.records.length, 1);
+  assert.equal(second.data.records[0].name, 'squat');
+  assert.ok(second.data.records[0].e1rm > second.data.records[0].previous_e1rm);
+  const stats = (await api(`/workouts/stats?today=${today}`)).data;
+  assert.equal(stats.total_sessions, 2);
+  assert.equal(stats.this_week.sessions, 1);
+  assert.equal(stats.weeks.length, 12);
+  assert.equal(stats.streak_weeks >= 1, true);
+  const squat = stats.records.find((r) => r.name.toLowerCase() === 'squat');
+  assert.equal(squat.weight_kg, 105);
+  assert.equal(squat.times, 2);
+  assert.equal(stats.last.squat.sets[0].weight_kg, 105);
+  assert.equal(stats.last.squat.date, today);
+  // listeleme, düzenleme, silme ve başkasına kapalı olması
+  const list = (await api('/workouts/sessions')).data.sessions;
+  assert.equal(list.length, 2);
+  assert.equal(list[0].date, today);
+  const sid = second.data.session.id;
+  assert.equal((await other(`/workouts/sessions/${sid}`)).status, 404);
+  const edited = await api(`/workouts/sessions/${sid}`, { method: 'PUT', body: { date: today, notes: 'İyi geçti', exercises: [{ name: 'Squat', sets: [{ reps: 10, weight_kg: 50 }] }] } });
+  assert.equal(edited.status, 200);
+  assert.equal(edited.data.session.volume_kg, 500);
+  assert.equal(edited.data.session.notes, 'İyi geçti');
+  assert.equal((await other(`/workouts/sessions/${sid}`, { method: 'DELETE' })).status, 404);
+  assert.equal((await api(`/workouts/sessions/${sid}`, { method: 'DELETE' })).status, 200);
+  assert.equal((await api('/workouts/sessions')).data.sessions.length, 1);
+});
+
+/* ── Arkadaşlar ve sohbet ──────────────────────────────────────────── */
+test('arkadaşlık: üye numarası/e-postayla istek, kabul, karşılıklı istek, gizlilik ve profil', async () => {
+  const a = client();
+  const b = client();
+  const c = client();
+  const d = client();
+  const ua = await reg(a, 'Ayşe', 'ayse-arkadas@test.com');
+  const ub = await reg(b, 'Burak', 'burak-arkadas@test.com');
+  const uc = await reg(c, 'Cem', 'cem-arkadas@test.com');
+  await reg(d, 'Deniz', 'deniz-arkadas@test.com');
+  assert.equal((await a('/friends/requests', { method: 'POST', body: { query: `#${String(ua.member_no).padStart(3, '0')}` } })).status, 400);
+  assert.equal((await a('/friends/requests', { method: 'POST', body: { query: '#99999' } })).status, 404);
+  assert.equal((await a('/friends/requests', { method: 'POST', body: { query: 'merhaba' } })).status, 400);
+  const sent = await a('/friends/requests', { method: 'POST', body: { query: `#${String(ub.member_no).padStart(3, '0')}` } });
+  assert.equal(sent.status, 201);
+  assert.equal(sent.data.status, 'pending');
+  assert.equal((await a('/friends/requests', { method: 'POST', body: { query: String(ub.member_no) } })).status, 409);
+  assert.equal((await b('/social/summary')).data.pending_requests, 1);
+  assert.equal((await b('/activity/ping', { method: 'POST', body: { date: today } })).data.pending_requests, 1);
+  const inbox = (await b('/friends')).data;
+  assert.equal(inbox.incoming.length, 1);
+  assert.equal(inbox.incoming[0].user.name, 'Ayşe');
+  // arkadaş olmadan profil ve sohbet kapalı
+  assert.equal((await a(`/friends/${ub.id}/profile`)).status, 404);
+  assert.equal((await a(`/chat/${ub.id}/messages`, { method: 'POST', body: { body: 'selam' } })).status, 404);
+  assert.equal((await c(`/friends/requests/${inbox.incoming[0].request_id}/accept`, { method: 'POST' })).status, 404);
+  assert.equal((await b(`/friends/requests/${inbox.incoming[0].request_id}/accept`, { method: 'POST' })).status, 200);
+  assert.equal((await a('/friends')).data.friends[0].name, 'Burak');
+  // karşılıklı istek → doğrudan arkadaş
+  assert.equal((await a('/friends/requests', { method: 'POST', body: { query: 'CEM-arkadas@test.com' } })).data.status, 'pending');
+  assert.equal((await c('/friends/requests', { method: 'POST', body: { query: 'ayse-arkadas@test.com' } })).data.status, 'accepted');
+  assert.equal((await a('/friends')).data.friends.length, 2);
+  // istek iptali ve reddetme
+  const toD = await b('/friends/requests', { method: 'POST', body: { query: 'deniz-arkadas@test.com' } });
+  assert.equal(toD.status, 201);
+  const bOut = (await b('/friends')).data.outgoing;
+  assert.equal(bOut.length, 1);
+  assert.equal((await b(`/friends/requests/${bOut[0].request_id}`, { method: 'DELETE' })).status, 200);
+  assert.equal((await d('/friends')).data.incoming.length, 0);
+
+  // Burak yemek, antrenman ve kilo girer
+  await b('/entries', { method: 'POST', body: { date: today, meal: 'breakfast', items: [{ food_key: 'elma', grams: 200 }] } });
+  await b('/body', { method: 'POST', body: { date: today, weight_kg: 82.5 } });
+  const bProg = (await b('/workouts/programs', { method: 'POST', body: { template: 'home' } })).data.program;
+  await b('/workouts/sessions', { method: 'POST', body: { date: today, day_name: 'Tam Vücut', duration_min: 30, exercises: [{ name: 'Şınav', sets: [{ reps: 20 }] }] } });
+  let prof = (await a(`/friends/${ub.id}/profile?today=${today}`)).data;
+  assert.equal(prof.user.name, 'Burak');
+  assert.ok(prof.meals.totals.kcal > 0);
+  assert.equal(prof.meals.entries.length, 1);
+  assert.equal(prof.meals.last7.length, 7);
+  assert.equal(prof.workouts.sessions.length, 1);
+  assert.equal(prof.workouts.programs.length, 1);
+  assert.equal(prof.body, undefined); // kilo varsayılan olarak gizli
+  assert.equal(prof.share.share_weight, false);
+  const list = (await a(`/friends?today=${today}`)).data;
+  const burak = list.friends.find((f) => f.id === ub.id);
+  assert.ok(burak.today_kcal > 0);
+  assert.equal(burak.week_workouts, 1);
+  assert.equal(list.feed.length, 1);
+  assert.equal(list.feed[0].user.name, 'Burak');
+  assert.equal(list.leaderboard.rows[0].name, 'Burak');
+  assert.ok(list.leaderboard.rows.some((r) => r.me));
+  // programı kopyala
+  const copy = await a(`/friends/${ub.id}/programs/${bProg.id}/copy`, { method: 'POST' });
+  assert.equal(copy.status, 201);
+  assert.equal((await a('/workouts/programs')).data.programs.length, 1);
+  // gizlilik ayarları
+  assert.deepEqual((await b('/privacy')).data, { share_meals: true, share_workouts: true, share_weight: false });
+  assert.deepEqual((await b('/privacy', { method: 'PUT', body: { share_meals: false, share_weight: true, share_workouts: 'evet' } })).data, { share_meals: false, share_workouts: true, share_weight: true });
+  prof = (await a(`/friends/${ub.id}/profile?today=${today}`)).data;
+  assert.equal(prof.meals, undefined);
+  assert.equal(prof.body.latest.weight_kg, 82.5);
+  assert.equal((await a(`/friends?today=${today}`)).data.friends.find((f) => f.id === ub.id).today_kcal, null);
+  await b('/privacy', { method: 'PUT', body: { share_workouts: false } });
+  assert.equal((await a(`/friends/${ub.id}/programs/${bProg.id}/copy`, { method: 'POST' })).status, 403);
+  assert.equal((await a(`/friends?today=${today}`)).data.feed.length, 0);
+  // arkadaşlıktan çıkar
+  assert.equal((await d(`/friends/${ub.id}`, { method: 'DELETE' })).status, 404);
+  assert.equal((await a(`/friends/${ub.id}`, { method: 'DELETE' })).status, 200);
+  assert.equal((await a(`/friends/${ub.id}/profile`)).status, 404);
+  assert.equal((await b('/friends')).data.friends.length, 0);
+  void uc;
+});
+
+test('sohbet: yalnızca arkadaşlar arasında, okunmadı sayısı ve okundu bilgisi', async () => {
+  const a = client();
+  const b = client();
+  const stranger = client();
+  const ua = await reg(a, 'Selin', 'selin-sohbet@test.com');
+  const ub = await reg(b, 'Mert', 'mert-sohbet@test.com');
+  await reg(stranger, 'Yabancı', 'yabanci-sohbet@test.com');
+  await a('/friends/requests', { method: 'POST', body: { query: 'mert-sohbet@test.com' } });
+  const reqId = (await b('/friends')).data.incoming[0].request_id;
+  await b(`/friends/requests/${reqId}/accept`, { method: 'POST' });
+  assert.equal((await a(`/chat/${ub.id}/messages`, { method: 'POST', body: { body: '   ' } })).status, 400);
+  assert.equal((await a(`/chat/${ub.id}/messages`, { method: 'POST', body: { body: 'x'.repeat(2001) } })).status, 400);
+  const m1 = await a(`/chat/${ub.id}/messages`, { method: 'POST', body: { body: 'Selam! Bugün antrenman var mı? 💪' } });
+  assert.equal(m1.status, 201);
+  assert.equal(m1.data.message.mine, true);
+  await a(`/chat/${ub.id}/messages`, { method: 'POST', body: { body: '<script>alert(1)</script>' } });
+  assert.equal((await stranger(`/chat/${ua.id}/messages`, { method: 'POST', body: { body: 'merhaba' } })).status, 404);
+  assert.equal((await stranger(`/chat/${ua.id}/messages`)).status, 404);
+  assert.equal((await b('/social/summary')).data.unread_messages, 2);
+  const threads = (await b('/chat/threads')).data.threads;
+  assert.equal(threads[0].user.name, 'Selin');
+  assert.equal(threads[0].unread, 2);
+  assert.equal(threads[0].last.body, '<script>alert(1)</script>');
+  // A henüz okunmadığını görür
+  assert.equal((await a(`/chat/${ub.id}/messages`)).data.read_up_to, null);
+  const conv = (await b(`/chat/${ua.id}/messages`)).data;
+  assert.equal(conv.messages.length, 2);
+  assert.equal(conv.messages[0].mine, false);
+  assert.equal(conv.friend.name, 'Selin');
+  assert.equal((await b('/social/summary')).data.unread_messages, 0);
+  const reply = await b(`/chat/${ua.id}/messages`, { method: 'POST', body: { body: 'Var, akşam 7 🙂' } });
+  const aConv = (await a(`/chat/${ub.id}/messages`)).data;
+  assert.equal(aConv.messages.length, 3);
+  assert.equal(aConv.read_up_to, aConv.messages[1].id); // Mert ikisini de okudu
+  // yeni mesajları yoklama
+  const newer = (await a(`/chat/${ub.id}/messages?after=${aConv.messages[1].id}`)).data.messages;
+  assert.deepEqual(newer.map((m) => m.id), [reply.data.message.id]);
+  assert.equal((await a(`/chat/${ub.id}/messages?after=${reply.data.message.id}`)).data.messages.length, 0);
+});
+
+test('hesap silinince arkadaşlıklar, mesajlar, programlar ve antrenmanlar da silinir', async () => {
+  const a = client();
+  const b = client();
+  const ua = await reg(a, 'Kalan', 'kalan@test.com');
+  const ub = await reg(b, 'Giden', 'giden@test.com');
+  await a('/friends/requests', { method: 'POST', body: { query: 'giden@test.com' } });
+  await b(`/friends/requests/${(await b('/friends')).data.incoming[0].request_id}/accept`, { method: 'POST' });
+  await b(`/chat/${ua.id}/messages`, { method: 'POST', body: { body: 'görüşürüz' } });
+  await b('/workouts/programs', { method: 'POST', body: { template: 'home' } });
+  await b('/workouts/sessions', { method: 'POST', body: { date: today, exercises: [{ name: 'Şınav', sets: [{ reps: 10 }] }] } });
+  assert.equal((await a('/social/summary')).data.unread_messages, 1);
+  assert.equal((await b('/auth/account', { method: 'DELETE', body: { password: '123456' } })).status, 200);
+  assert.equal((await a('/friends')).data.friends.length, 0);
+  assert.equal((await a('/social/summary')).data.unread_messages, 0);
+  assert.equal((await a('/chat/threads')).data.threads.length, 0);
+  void ub;
+});
+
+test('yönetici paneli antrenman, program, arkadaş ve mesaj sayılarını görür (mesaj içeriği değil)', async () => {
+  const db = await freshDb();
+  const listen = (app) => new Promise((resolve) => { const x = app.listen(0, '127.0.0.1', () => resolve(x)); });
+  const s = await listen(createApp({ db, ai: createAI({ client: fakeClient, foods: FOODS }), adminEmails: ['yonetici-fit@test.com'] }));
+  const root = () => `http://127.0.0.1:${s.address().port}`;
+  try {
+    const boss = client(root);
+    const u = client(root);
+    const ub = await reg(boss, 'Yönetici', 'yonetici-fit@test.com');
+    const uu = await reg(u, 'Üye', 'uye-fit@test.com');
+    await u('/friends/requests', { method: 'POST', body: { query: 'yonetici-fit@test.com' } });
+    await boss(`/friends/requests/${(await boss('/friends')).data.incoming[0].request_id}/accept`, { method: 'POST' });
+    await u(`/chat/${ub.id}/messages`, { method: 'POST', body: { body: 'gizli mesaj' } });
+    await u('/workouts/programs', { method: 'POST', body: { template: 'ppl' } });
+    await u('/workouts/sessions', { method: 'POST', body: { date: today, exercises: [{ name: 'Bench Press', sets: [{ reps: 8, weight_kg: 50 }] }] } });
+    const list = (await boss('/admin/users')).data;
+    const row = list.users.find((x) => x.id === uu.id);
+    assert.equal(row.workout_count, 1);
+    assert.equal(row.program_count, 1);
+    assert.equal(row.friend_count, 1);
+    assert.equal(row.messages_sent, 1);
+    assert.ok(list.totals.workouts >= 1);
+    const detail = (await boss(`/admin/users/${uu.id}`)).data;
+    assert.equal(detail.workouts.length, 1);
+    assert.equal(detail.programs.length, 1);
+    assert.equal(detail.friends[0].name, 'Yönetici');
+    assert.deepEqual(detail.messages, { sent: 1, received: 0 });
+    assert.ok(!JSON.stringify(detail).includes('gizli mesaj'));
+  } finally {
+    s.close();
+  }
 });
