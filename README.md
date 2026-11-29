@@ -22,7 +22,11 @@ Kalori, makro, kilo ve vücut yağ oranı takip uygulaması. Her kullanıcı ken
   - sitede geçirdiği süre (bugün, 7 gün, 30 gün, toplam ve son 14 günün dakikaları) ve son görülme zamanı
   - profil, hedefler, gün gün yedikleri ve fotoğrafları, vücut ölçümleri, menüleri ve 30 günlük özeti
   
-  Süre, sayfa açık ve ekranda görünürken dakikada bir sayılır. Şifreler hiçbir zaman gösterilmez. Kayıt formunda kullanıcıya bu durum açıkça yazılır. Yöneticiyi e-postayla belirlemek için `ADMIN_EMAILS=ornek@mail.com` ayarlanabilir; virgülle birden fazla adres yazılabilir. Fotoğrafla eklenen öğünlerin fotoğrafı bölümde görünür.
+  Süre, sayfa açık ve ekranda görünürken dakikada bir sayılır.
+- **Demo hesaplar:** Yönetim sayfasındaki **🧪 5 demo hesap oluştur** düğmesi rastgele isimli 5 hesap açar.
+  - E-postalar `@example.com` uzantılıdır (bu alan adı test için ayrılmıştır, gerçek bir kişiye ait olamaz), şifre `123456`, telefon boştur.
+  - Her hesaba son 7 güne ait rastgele yemek, kilo ve kullanım verisi eklenir.
+  - Demo hesaplar sıradaki üye numaralarını alır. **Demo hesapları sil** yalnızca bu hesapları ve verilerini siler; silinen numaralar tekrar verilmez. Şifreler hiçbir zaman gösterilmez. Kayıt formunda kullanıcıya bu durum açıkça yazılır. Yöneticiyi e-postayla belirlemek için `ADMIN_EMAILS=ornek@mail.com` ayarlanabilir; virgülle birden fazla adres yazılabilir. Fotoğrafla eklenen öğünlerin fotoğrafı bölümde görünür.
 - **Vücut ölçümleri:** kilo, yağ oranı, kas kütlesi, su oranı, bel, kalça, boyun, göğüs, kol ve bacak ölçüleri. Bel, boyun ve kalça ölçülerinden **US Navy yöntemiyle yağ oranı** hesaplanır. Ayrıca VKİ, yağsız kütle, yağ kütlesi, FFMI, bel/boy oranı ve ideal kilo aralığı gösterilir.
 - **Kişisel hedefler:** BMR (Mifflin-St Jeor; yağ oranı biliniyorsa Katch-McArdle), aktiviteye göre günlük harcama (TDEE), kilo verme/alma hızına göre kalori hedefi (güvenli alt sınırla birlikte), makro, lif ve su hedefleri.
 - **Detaylı analizler (7 gün / 30 gün / 3 ay / 1 yıl):**

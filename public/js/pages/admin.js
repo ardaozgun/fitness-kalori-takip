@@ -4,7 +4,7 @@
 import { api } from '../api.js';
 import {
   h, mount, MEALS, todayStr, addDays, fmt0, fmt1, fmtShortDate, fmtFullDate, relativeDay, stat, alertBox, loading,
-  memberNo, errorToast, progressBar, formatPhone, fmtDuration,
+  memberNo, errorToast, progressBar, formatPhone, fmtDuration, confirmDialog, toast,
 } from '../ui.js';
 
 const GOALS = { lose: 'Kilo vermek', maintain: 'Kiloyu korumak', gain: 'Kilo almak' };
@@ -65,7 +65,9 @@ async function renderList(root, ctx) {
       onkeydown: (e) => { if (e.key === 'Enter') ctx.navigate(`/yonetim?uye=${u.id}`); },
     },
     h('td', { class: 'num' }, h('b', {}, memberNo(u.member_no))),
-    h('td', {}, u.local ? 'Girişsiz mod kullanıcısı' : u.name, u.is_admin ? h('span', { class: 'badge info', style: { marginLeft: '6px' } }, 'Yönetici') : null),
+    h('td', {}, u.local ? 'Girişsiz mod kullanıcısı' : u.name,
+      u.is_admin ? h('span', { class: 'badge info', style: { marginLeft: '6px' } }, 'Yönetici') : null,
+      u.demo ? h('span', { class: 'badge warn', style: { marginLeft: '6px' } }, '🧪 Demo') : null),
     h('td', { class: 'num' }, formatPhone(u.phone) || '—'),
     h('td', {}, u.local ? '—' : u.email),
     h('td', {}, ago(u.last_seen_at)),
@@ -83,9 +85,52 @@ async function renderList(root, ctx) {
   search.addEventListener('input', draw);
   draw();
 
+  /* ── demo hesaplar ── */
+  const demoCount = data.users.filter((u) => u.demo).length;
+  async function createDemos() {
+    if (!(await confirmDialog('5 demo hesap oluşturulsun mu? Her biri sıradaki üye numarasını alır, son 7 güne rastgele yemek, kilo ve kullanım verisi eklenir. Şifreleri 123456 olur.', { okText: 'Oluştur' }))) return;
+    try {
+      const res = await api('/admin/demo-users', { method: 'POST', body: { count: 5, today: todayStr() } });
+      toast(`${res.users.length} demo hesap oluşturuldu`);
+      await showCreated(res.users);
+      ctx.navigate('/yonetim');
+    } catch (err) {
+      errorToast(err);
+    }
+  }
+  async function deleteDemos() {
+    if (!(await confirmDialog(`${demoCount} demo hesap ve tüm verileri silinsin mi? Gerçek üyelere dokunulmaz.`, { okText: 'Sil', danger: true }))) return;
+    try {
+      const res = await api('/admin/demo-users', { method: 'DELETE' });
+      toast(`${res.deleted} demo hesap silindi`);
+      ctx.navigate('/yonetim');
+    } catch (err) {
+      errorToast(err);
+    }
+  }
+  function showCreated(users) {
+    return new Promise((resolve) => {
+      const dlg = h('dialog', { class: 'modal' });
+      const close = () => { dlg.close(); dlg.remove(); resolve(); };
+      dlg.append(h('div', { class: 'modal-body' },
+        h('h2', {}, '🧪 Demo hesaplar hazır'),
+        h('p', { class: 'small muted' }, 'Bu hesaplarla giriş yapabilirsin. Şifrelerin hepsi: ', h('b', {}, '123456')),
+        h('div', { class: 'table-wrap' }, h('table', {},
+          h('thead', {}, h('tr', {}, h('th', {}, 'No'), h('th', {}, 'Ad'), h('th', {}, 'E-posta'))),
+          h('tbody', {}, users.map((u) => h('tr', {}, h('td', {}, memberNo(u.member_no)), h('td', {}, u.name), h('td', {}, u.email)))))),
+        h('div', { class: 'modal-actions' }, h('button', { class: 'btn btn-primary', type: 'button', onclick: close }, 'Tamam'))));
+      dlg.addEventListener('cancel', close);
+      document.body.append(dlg);
+      dlg.showModal();
+    });
+  }
+
   mount(root,
     h('div', { class: 'page-head' },
-      h('div', {}, h('h1', {}, '🛡️ Yönetim'), h('p', { class: 'muted' }, 'Tüm üyeler ve verileri. Bu sayfayı yalnızca sen görebilirsin.'))),
+      h('div', {}, h('h1', {}, '🛡️ Yönetim'), h('p', { class: 'muted' }, 'Tüm üyeler ve verileri. Bu sayfayı yalnızca sen görebilirsin.')),
+      h('div', { class: 'row' },
+        demoCount ? h('button', { class: 'btn btn-sm btn-ghost btn-danger', type: 'button', onclick: deleteDemos }, `Demo hesapları sil (${demoCount})`) : null,
+        h('button', { class: 'btn btn-sm', type: 'button', onclick: createDemos }, '🧪 5 demo hesap oluştur'))),
     h('div', { class: 'stack' },
       h('div', { class: 'card' },
         h('div', { class: 'stat-tiles' },
