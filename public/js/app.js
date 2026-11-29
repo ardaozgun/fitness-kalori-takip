@@ -97,7 +97,7 @@ async function render() {
   state.cleanup = null;
   destroyCharts();
   renderChrome(path);
-  document.title = `${route.title} · Kalori Takip`;
+  document.title = `${route.title} · App`;
   mount(root, loading());
   const ctx = {
     path,
