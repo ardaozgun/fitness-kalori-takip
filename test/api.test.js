@@ -1530,10 +1530,29 @@ test('Telegram: kilo, yemek (dönem başlatma ve öğün seçimi), menülerim ve
     await hook('/program');
     const pm = lastSend();
     assert.match(pm.text, /Bugün \(Çarşamba\)/);
-    assert.match(pm.text, /dokun, kaydedeyim/);
-    const pb = buttons(pm);
-    assert.deepEqual(pb.map((b) => b.callback_data), [`w:${ppl.id}:0`, `w:${ppl.id}:1`, `w:${ppl.id}:2`]);
-    assert.match(pb[1].text, /^⭐ /);
+    assert.match(pm.text, /Programına dokun/);
+    // 1 program → bugünün planı kısayolu + 1 program düğmesi
+    let pb = buttons(pm);
+    assert.deepEqual(pb.map((b) => b.callback_data), [`w:${ppl.id}:1`, `wp:${ppl.id}`]);
+    assert.match(pb[0].text, /^⭐ Bugünün planı: /);
+    // 2. program eklenince 2 program düğmesi
+    const ul = (await api('/workouts/programs', { method: 'POST', body: { template: 'upper-lower' } })).data.program;
+    await hook('📋 Bugünkü programım');
+    pb = buttons(lastSend());
+    assert.deepEqual(pb.slice(1).map((b) => b.callback_data).sort(), [`wp:${ppl.id}`, `wp:${ul.id}`].sort());
+    assert.match(lastSend().text, /hangi programdan/);
+    // programa dokun → günleri açılır (İtiş, Çekiş, Bacak) + geri düğmesi
+    await tap(`wp:${ppl.id}`);
+    assert.match(lastEdit().text, /hangisini yaptın/);
+    const days = buttons(lastEdit());
+    assert.deepEqual(days.map((b) => b.callback_data), [`w:${ppl.id}:0`, `w:${ppl.id}:1`, `w:${ppl.id}:2`, 'wl']);
+    assert.match(days[1].text, /^⭐ /); // bugünün planlı günü
+    await tap('wl');
+    assert.ok(buttons(lastEdit()).some((b) => b.callback_data === `wp:${ul.id}`));
+    await tap(`wp:${ul.id}`);
+    assert.deepEqual(buttons(lastEdit()).map((b) => b.callback_data), [`w:${ul.id}:0`, `w:${ul.id}:1`, 'wl']);
+    await tap(`wp:${ppl.id}`);
+    pb = buttons(lastEdit());
     await tap(pb[2].callback_data); // Bacak'ı kaydet
     assert.match(lastEdit().text, new RegExp(`${ppl.days[2].name} \\(.+\\) 10 Şubat gününe kaydedildi`));
     let sessions = (await api('/workouts/sessions?from=2027-02-10&to=2027-02-10')).data.sessions;

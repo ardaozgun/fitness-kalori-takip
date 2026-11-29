@@ -407,18 +407,35 @@ export function registerTelegramRoutes(app, h) {
     } else {
       lines.push('Haftalık planın yok; hangi gün ne yapacağını uygulamada Antrenman → "Haftalık planın"dan seçebilirsin.');
     }
-    lines.push('', '👇 Bugün yaptığın antrenmana dokun, kaydedeyim:');
-    // düğmeler: önce bugünün programı, sonra diğerleri (en fazla 3 program)
-    const ordered = [...programs].sort((a, b) => (b.id === d?.program_id) - (a.id === d?.program_id)).slice(0, 3);
-    const buttons = [];
-    for (const p of ordered) {
-      JSON.parse(p.days_json).forEach((day, i) => {
-        const star = p.id === d?.program_id && i === d?.day_index ? '⭐ ' : '';
-        buttons.push({ text: cut(`${star}${ordered.length > 1 ? `${cut(p.name, 14)}: ` : ''}${day.name}`, 40), callback_data: `w:${p.id}:${i}` });
-      });
+    // 1. adım: kayıtlı programlar düğme olarak (1 program → 1 düğme, 2 program → 2 düğme…)
+    lines.push('', programs.length > 1 ? '👇 Bugün hangi programdan antrenman yaptın?' : '👇 Programına dokun, bugün yaptığın günü seç:');
+    const rows = [];
+    if (d?.program_id && !d.done && programs.some((p) => p.id === d.program_id)) {
+      rows.push([{ text: cut(`⭐ Bugünün planı: ${d.day_name} — kaydet`, 60), callback_data: `w:${d.program_id}:${d.day_index}` }]);
     }
+    for (const p of programs.slice(0, 12)) {
+      const n = JSON.parse(p.days_json).length;
+      rows.push([{ text: cut(`📋 ${p.name} · ${n} gün`, 60), callback_data: `wp:${p.id}` }]);
+    }
+    return { text: lines.join('\n'), markup: inline(rows) };
+  }
+
+  /** 2. adım: seçilen programın günleri (İtiş, Çekiş, Bacak…) → dokununca bugüne kaydedilir */
+  async function programDaysMessage(user, pid) {
+    const p = await db().get('SELECT id, name, days_json FROM workout_programs WHERE id = ? AND user_id = ?', Number(pid), user.id);
+    if (!p) return { text: 'Bu program bulunamadı.', markup: inline([[{ text: '◀ Programlarım', callback_data: 'wl' }]]) };
+    const today = todayTz();
+    const s = await scheduleFor(user.id, today);
+    const d = s.days.find((x) => x.date === today);
+    const days = JSON.parse(p.days_json);
+    const buttons = days.map((day, i) => ({
+      text: cut(`${d?.program_id === p.id && d?.day_index === i ? '⭐ ' : ''}${day.name}`, 40),
+      callback_data: `w:${p.id}:${i}`,
+    }));
     const rows = [];
     for (let i = 0; i < buttons.length; i += 2) rows.push(buttons.slice(i, i + 2));
+    rows.push([{ text: '◀ Programlarım', callback_data: 'wl' }]);
+    const lines = [`📋 ${p.name}`, '', ...days.map((day) => `• ${day.name} — ${day.exercises.length} hareket`), '', `Bugün (${trDate(today)}) hangisini yaptın? Dokun, kaydedeyim 👇`];
     return { text: lines.join('\n'), markup: inline(rows) };
   }
 
@@ -613,6 +630,14 @@ export function registerTelegramRoutes(app, h) {
       if (data === 'x') {
         await answer();
         await edit(chatId, messageId, 'İptal edildi.');
+      } else if ((m = /^wp:(\d+)$/.exec(data))) {
+        await answer();
+        const pm = await programDaysMessage(user, m[1]);
+        await edit(chatId, messageId, pm.text, pm.markup);
+      } else if (data === 'wl') {
+        await answer();
+        const pm = await programMessage(user);
+        await edit(chatId, messageId, pm.text, pm.markup);
       } else if ((m = /^k:(\d{4}-\d{2}-\d{2})$/.exec(data))) {
         const today = todayTz();
         const date = m[1] > today ? today : m[1] < addDays(today, -365) ? addDays(today, -365) : m[1];
