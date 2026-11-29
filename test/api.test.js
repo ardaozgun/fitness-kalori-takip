@@ -51,7 +51,7 @@ before(async () => {
     const { default: pg } = await import('pg');
     const c = new pg.Client({ connectionString: PG_URL });
     await c.connect();
-    await c.query('DROP TABLE IF EXISTS messages, friendships, workout_sessions, workout_programs, activity, logins, counters, saved_menus, body_metrics, custom_foods, entries, meal_photos, profiles, sessions, users CASCADE');
+    await c.query('DROP TABLE IF EXISTS diet_periods, progress_photos, steps, workout_schedule, messages, friendships, workout_sessions, workout_programs, activity, logins, counters, saved_menus, body_metrics, custom_foods, entries, meal_photos, profiles, sessions, users CASCADE');
     await c.end();
   }
   const listen = (app) => new Promise((resolve) => {
@@ -904,4 +904,247 @@ test('yönetici paneli antrenman, program, arkadaş ve mesaj sayılarını gör�
   } finally {
     s.close();
   }
+});
+
+/* ── Haftalık plan, adımlar, form fotoğrafları ─────────────────────── */
+const mondayOf = (d) => {
+  const dt = new Date(`${d}T00:00:00Z`);
+  dt.setUTCDate(dt.getUTCDate() - ((dt.getUTCDay() + 6) % 7));
+  return dt.toISOString().slice(0, 10);
+};
+const plusDays = (d, n) => {
+  const dt = new Date(`${d}T00:00:00Z`);
+  dt.setUTCDate(dt.getUTCDate() + n);
+  return dt.toISOString().slice(0, 10);
+};
+
+test('haftalık plan: günlere antrenman atama, yapıldı/kaçırıldı takibi ve sıradaki antrenman', async () => {
+  const api = client();
+  const other = client();
+  await reg(api, 'Planlı', 'planli@test.com');
+  await reg(other, 'Başka Planlı', 'baska-planli@test.com');
+  const ppl = (await api('/workouts/programs', { method: 'POST', body: { template: 'ppl' } })).data.program;
+  const otherProg = (await other('/workouts/programs', { method: 'POST', body: { template: 'home' } })).data.program;
+  // Çarşamba "bugün" sayılır: Pzt İtiş, Sal Çekiş, Çar Bacak, Cum İtiş
+  const mon = mondayOf(today);
+  const wed = plusDays(mon, 2);
+  const empty = (await api(`/workouts/schedule?today=${wed}`)).data;
+  assert.equal(empty.has_plan, false);
+  assert.equal(empty.days.length, 7);
+  assert.equal(empty.days[0].label, 'Pazartesi');
+  assert.equal((await api(`/workouts/schedule?today=${wed}`, { method: 'PUT', body: { days: [{ weekday: 0, program_id: otherProg.id, day_index: 0 }] } })).status, 400);
+  assert.equal((await api(`/workouts/schedule?today=${wed}`, { method: 'PUT', body: { days: [{ weekday: 0, program_id: ppl.id, day_index: 9 }] } })).status, 400);
+  assert.equal((await api(`/workouts/schedule?today=${wed}`, { method: 'PUT', body: { days: [{ weekday: 7, program_id: ppl.id }] } })).status, 400);
+  const put = await api(`/workouts/schedule?today=${wed}`, {
+    method: 'PUT',
+    body: { days: [{ weekday: 0, program_id: ppl.id, day_index: 0 }, { weekday: 1, program_id: ppl.id, day_index: 1 }, { weekday: 2, program_id: ppl.id, day_index: 2 }, { weekday: 3, program_id: null }, { weekday: 4, program_id: ppl.id, day_index: 0 }] },
+  });
+  assert.equal(put.status, 200);
+  const d = put.data.days;
+  assert.equal(d[0].day_name, ppl.days[0].name);
+  assert.equal(d[1].day_name, ppl.days[1].name);
+  assert.ok(d[2].preview.length > 0 && d[2].preview[0].frames.length > 0);
+  assert.deepEqual(d.map((x) => x.status), ['missed', 'missed', 'today', 'rest', 'planned', 'rest', 'rest']);
+  assert.equal(put.data.next.weekday, 2);
+  // Pazartesi antrenman yapıldı → done; bugün yapıldı → sıradaki Cuma
+  await api('/workouts/sessions', { method: 'POST', body: { date: mon, program_id: ppl.id, day_name: ppl.days[0].name, exercises: [{ name: 'Bench Press', sets: [{ reps: 5, weight_kg: 60 }] }] } });
+  await api('/workouts/sessions', { method: 'POST', body: { date: wed, program_id: ppl.id, day_name: ppl.days[2].name, exercises: [{ name: 'Squat', sets: [{ reps: 5, weight_kg: 80 }] }] } });
+  const after = (await api(`/workouts/schedule?today=${wed}`)).data;
+  assert.deepEqual(after.days.map((x) => x.status), ['done', 'missed', 'done', 'rest', 'planned', 'rest', 'rest']);
+  assert.deepEqual(after.completion, { planned: 4, due: 3, done: 2, extra: 0 });
+  assert.equal(after.next.weekday, 4);
+  // başkası göremez; program silinince plandan da çıkar
+  assert.equal((await other(`/workouts/schedule?today=${wed}`)).data.has_plan, false);
+  await api(`/workouts/programs/${ppl.id}`, { method: 'DELETE' });
+  assert.equal((await api(`/workouts/schedule?today=${wed}`)).data.has_plan, false);
+});
+
+test('adımlar: elle giriş, güncelleme, hedef, özet ve arkadaşa görünmesi', async () => {
+  const api = client();
+  const friend = client();
+  const u = await reg(api, 'Yürüyen', 'yuruyen@test.com');
+  await reg(friend, 'Arkadaşı', 'yuruyen-arkadas@test.com');
+  const y = plusDays(today, -1);
+  assert.equal((await api('/steps', { method: 'PUT', body: { date: today, steps: -5 } })).status, 400);
+  assert.equal((await api('/steps', { method: 'PUT', body: { date: plusDays(today, 5), steps: 100 } })).status, 400);
+  assert.equal((await api('/steps', { method: 'PUT', body: { date: y, steps: 12000 } })).status, 200);
+  const put = await api('/steps', { method: 'PUT', body: { date: today, steps: 6543.4, end: today } });
+  assert.equal(put.data.today.steps, 6543);
+  assert.equal(put.data.goal, 10000);
+  assert.equal(put.data.days.length, 30);
+  assert.equal(put.data.avg_7, Math.round((12000 + 6543) / 2));
+  assert.equal(put.data.goal_days_7, 1);
+  assert.equal(put.data.best.steps, 12000);
+  await api('/steps', { method: 'PUT', body: { date: today, steps: 8000 } });
+  assert.equal((await api(`/steps?end=${today}&days=7`)).data.today.steps, 8000);
+  assert.equal((await api('/steps/goal', { method: 'PUT', body: { goal: 500 } })).status, 400);
+  assert.equal((await api('/steps/goal', { method: 'PUT', body: { goal: 7500 } })).data.goal, 7500);
+  const s = (await api(`/steps?end=${today}&days=7`)).data;
+  assert.equal(s.goal, 7500);
+  assert.equal(s.goal_days_7, 2);
+  // 0 girilirse o günün kaydı silinir
+  await api('/steps', { method: 'PUT', body: { date: y, steps: 0 } });
+  assert.equal((await api(`/steps?end=${today}&days=7`)).data.days.find((x) => x.date === y).steps, null);
+  // arkadaşı (antrenman paylaşımı açıkken) bugünkü adımları görür
+  await friend('/friends/requests', { method: 'POST', body: { query: 'yuruyen@test.com' } });
+  await api(`/friends/requests/${(await api('/friends')).data.incoming[0].request_id}/accept`, { method: 'POST' });
+  const prof = (await friend(`/friends/${u.id}/profile?today=${today}`)).data;
+  assert.equal(prof.steps.today, 8000);
+  assert.equal(prof.steps.goal, 7500);
+  await api('/privacy', { method: 'PUT', body: { share_workouts: false } });
+  assert.equal((await friend(`/friends/${u.id}/profile?today=${today}`)).data.steps, undefined);
+});
+
+test('form fotoğrafları: yükleme, kilo eşleme, yalnızca sahibine görünür, boyut sınırı ve silme', async () => {
+  const api = client();
+  const other = client();
+  const u = await reg(api, 'Formda', 'formda@test.com');
+  await reg(other, 'Meraklı', 'merakli@test.com');
+  const tiny = `data:image/jpeg;base64,${Buffer.from('fake-jpeg-bytes').toString('base64')}`;
+  await api('/body', { method: 'POST', body: { date: plusDays(today, -3), weight_kg: 80.5 } });
+  assert.equal((await api('/progress-photos', { method: 'POST', body: { date: today, image: 'data:text/html;base64,PGI+', thumb: tiny } })).status, 400);
+  const big = `data:image/jpeg;base64,${'A'.repeat(2_200_000)}`;
+  assert.equal((await api('/progress-photos', { method: 'POST', body: { date: today, image: big, thumb: tiny } })).status, 400);
+  const created = await api('/progress-photos', { method: 'POST', body: { date: today, pose: 'side', note: '8. hafta', image: tiny, thumb: tiny } });
+  assert.equal(created.status, 201);
+  assert.equal(created.data.photo.pose, 'side');
+  assert.equal(created.data.photo.weight_kg, 80.5);
+  assert.equal(created.data.photo.image, undefined);
+  const id = created.data.photo.id;
+  const list = (await api('/progress-photos')).data.photos;
+  assert.equal(list.length, 1);
+  assert.equal(list[0].thumb, tiny);
+  assert.equal((await api(`/progress-photos/${id}`)).data.photo.image, tiny);
+  // başkası göremez, değiştiremez, silemez
+  assert.equal((await other(`/progress-photos/${id}`)).status, 404);
+  assert.equal((await other('/progress-photos')).data.photos.length, 0);
+  assert.equal((await other(`/progress-photos/${id}`, { method: 'DELETE' })).status, 404);
+  assert.equal((await other(`/progress-photos/${id}`, { method: 'PATCH', body: { note: 'x' } })).status, 404);
+  // arkadaş olsa bile profilinde görünmez
+  await other('/friends/requests', { method: 'POST', body: { query: 'formda@test.com' } });
+  await api(`/friends/requests/${(await api('/friends')).data.incoming[0].request_id}/accept`, { method: 'POST' });
+  assert.ok(!JSON.stringify((await other(`/friends/${u.id}/profile?today=${today}`)).data).includes('fake'));
+  const patched = await api(`/progress-photos/${id}`, { method: 'PATCH', body: { pose: 'front', date: plusDays(today, -5) } });
+  assert.equal(patched.data.photo.pose, 'front');
+  assert.equal(patched.data.photo.weight_kg, null); // o tarihte kilo kaydı yok
+  assert.equal((await api(`/progress-photos/${id}`, { method: 'DELETE' })).status, 200);
+  assert.equal((await api('/progress-photos')).data.photos.length, 0);
+});
+
+test('hesap silinince adımlar, form fotoğrafları ve haftalık plan da silinir; yönetici yalnızca sayıları görür', async () => {
+  const db = await freshDb();
+  const listen = (app) => new Promise((resolve) => { const x = app.listen(0, '127.0.0.1', () => resolve(x)); });
+  const s = await listen(createApp({ db, ai: createAI({ client: fakeClient, foods: FOODS }), adminEmails: ['yonetici-takip@test.com'] }));
+  const root = () => `http://127.0.0.1:${s.address().port}`;
+  try {
+    const boss = client(root);
+    const u = client(root);
+    await reg(boss, 'Yönetici', 'yonetici-takip@test.com');
+    const uu = await reg(u, 'Takipçi', 'takipci@test.com');
+    const tiny = `data:image/jpeg;base64,${Buffer.from('gizli-form-foto').toString('base64')}`;
+    await u('/steps', { method: 'PUT', body: { date: today, steps: 4321 } });
+    await u('/progress-photos', { method: 'POST', body: { date: today, image: tiny, thumb: tiny } });
+    const prog = (await u('/workouts/programs', { method: 'POST', body: { template: 'home' } })).data.program;
+    await u('/workouts/schedule', { method: 'PUT', body: { days: [{ weekday: 0, program_id: prog.id, day_index: 0 }] } });
+    const row = (await boss('/admin/users')).data.users.find((x) => x.id === uu.id);
+    assert.equal(row.last_steps, 4321);
+    assert.equal(row.photo_count, 1);
+    const detail = (await boss(`/admin/users/${uu.id}?today=${today}`)).data;
+    assert.equal(detail.progress_photo_count, 1);
+    assert.equal(detail.steps.days.at(-1).steps, 4321);
+    assert.equal(detail.schedule.has_plan, true);
+    assert.ok(!JSON.stringify(detail).includes(tiny.slice(-12)));
+    assert.equal((await u('/auth/account', { method: 'DELETE', body: { password: '123456' } })).status, 200);
+    for (const t of ['steps', 'progress_photos', 'workout_schedule']) {
+      assert.equal(Number((await db.get(`SELECT COUNT(*) AS n FROM ${t} WHERE user_id = ?`, uu.id)).n), 0, t);
+    }
+  } finally {
+    s.close();
+  }
+});
+
+test('ısınma setleri: programda ayrı tutulur, hacme ve rekora katılmaz', async () => {
+  const api = client();
+  await reg(api, 'Isınan', 'isinan@test.com');
+  const p = (await api('/workouts/programs', { method: 'POST', body: { name: 'Isınmalı', days: [{ name: 'A', exercises: [{ name: 'Squat', warmup_sets: 2, sets: 3, reps: '5', rest_sec: 120 }] }] } })).data.program;
+  assert.equal(p.days[0].exercises[0].warmup_sets, 2);
+  assert.equal(p.days[0].exercises[0].rest_sec, undefined);
+  assert.equal((await api('/workouts/programs', { method: 'POST', body: { name: 'X', days: [{ exercises: [{ name: 'Squat', warmup_sets: 11 }] }] } })).status, 400);
+  const tpl = (await api('/workouts/templates')).data.templates.find((t) => t.key === 'ppl');
+  assert.equal(tpl.days[0].exercises[0].warmup_sets, 2);
+  const s = await api('/workouts/sessions', {
+    method: 'POST',
+    body: { date: today, exercises: [{ name: 'Squat', sets: [{ reps: 10, weight_kg: 40, warmup: true }, { reps: 5, weight_kg: 300, warmup: true }, { reps: 5, weight_kg: 100 }] }] },
+  });
+  assert.equal(s.data.session.volume_kg, 500);
+  assert.equal(s.data.session.set_count, 1);
+  assert.equal(s.data.session.exercises[0].sets[0].warmup, true);
+  const stats = (await api(`/workouts/stats?today=${today}`)).data;
+  assert.equal(stats.records[0].weight_kg, 100); // 300 kg ısınma seti rekor sayılmaz
+  assert.equal(stats.last.squat.sets.length, 1);
+  assert.equal(stats.last.squat.warmups.length, 2);
+  // yalnızca ısınma setleri de kaydedilebilir (ör. hafif gün)
+  const only = await api('/workouts/sessions', { method: 'POST', body: { date: today, exercises: [{ name: 'Squat', sets: [{ reps: 10, weight_kg: 40, warmup: true }] }] } });
+  assert.equal(only.status, 201);
+  assert.equal(only.data.session.set_count, 0);
+});
+
+test('forma girme dönemi: başlat, ilerleme, erken bitir, süre dolunca analiz', async () => {
+  const api = client();
+  const other = client();
+  await reg(api, 'Dönemci', 'donemci@test.com');
+  await reg(other, 'Diğer Dönemci', 'diger-donemci@test.com');
+  const start = plusDays(today, -13);
+  assert.equal((await api(`/periods?today=${start}`)).data.active, null);
+  assert.equal((await api(`/periods?today=${start}`, { method: 'POST', body: { days: 0 } })).status, 400);
+  assert.equal((await api(`/periods?today=${start}`, { method: 'POST', body: { days: 181 } })).status, 400);
+  const made = await api(`/periods?today=${start}`, { method: 'POST', body: { days: 14 } });
+  assert.equal(made.status, 201);
+  assert.equal(made.data.period.end_date, today);
+  assert.equal(made.data.period.state, 'active');
+  assert.equal(made.data.period.day_number, 1);
+  assert.equal((await api(`/periods?today=${start}`, { method: 'POST', body: { days: 7 } })).status, 409);
+  // dönem içinde kayıtlar
+  await api('/body', { method: 'POST', body: { date: start, weight_kg: 90 } });
+  await api('/entries', { method: 'POST', body: { date: start, meal: 'lunch', items: [{ food_key: 'elma', grams: 300 }] } });
+  await api('/entries', { method: 'POST', body: { date: plusDays(start, 3), meal: 'lunch', items: [{ food_key: 'elma', grams: 200 }] } });
+  await api('/workouts/sessions', { method: 'POST', body: { date: plusDays(start, 2), exercises: [{ name: 'Squat', sets: [{ reps: 5, weight_kg: 100 }] }] } });
+  await api('/steps', { method: 'PUT', body: { date: plusDays(start, 1), steps: 9000 } });
+  await api('/body', { method: 'POST', body: { date: plusDays(start, 10), weight_kg: 88.4 } });
+  // 6. gün: sürüyor
+  const mid = (await api(`/periods?today=${plusDays(start, 5)}`)).data.active;
+  assert.equal(mid.day_number, 6);
+  assert.equal(mid.days_left, 8);
+  // son gün hâlâ açık, ertesi gün kapanır ve analiz gelir
+  assert.equal((await api(`/periods?today=${today}`)).data.active.day_number, 14);
+  const after = (await api(`/periods?today=${plusDays(today, 1)}`)).data;
+  assert.equal(after.active, null);
+  assert.equal(after.latest_finished.state, 'completed');
+  const id = made.data.period.id;
+  const rep = (await api(`/periods/${id}/report?today=${plusDays(today, 1)}`)).data;
+  assert.equal(rep.range.days, 14);
+  assert.equal(rep.summary.logged_days, 2);
+  assert.equal(rep.summary.logging_pct, 14);
+  assert.equal(rep.weight.start, 90);
+  assert.equal(rep.weight.end, 88.4);
+  assert.equal(rep.weight.change, -1.6);
+  assert.equal(rep.workouts.count, 1);
+  assert.equal(rep.steps.avg, 9000);
+  assert.equal(rep.daily.length, 14);
+  assert.ok(rep.score >= 0 && rep.score <= 100);
+  assert.ok(rep.notes.length >= 3);
+  assert.equal((await other(`/periods/${id}/report`)).status, 404);
+  // yeni dönem ve erken bitirme
+  const second = (await api(`/periods?today=${plusDays(today, 1)}`, { method: 'POST', body: { days: 21 } })).data.period;
+  const ended = await api(`/periods/${second.id}/end?today=${plusDays(today, 3)}`, { method: 'POST' });
+  assert.equal(ended.data.period.state, 'ended');
+  assert.equal(ended.data.period.end_date, plusDays(today, 3));
+  assert.equal((await api(`/periods/${second.id}/end?today=${plusDays(today, 3)}`, { method: 'POST' })).status, 400);
+  const list = (await api(`/periods?today=${plusDays(today, 3)}`)).data;
+  assert.equal(list.active, null);
+  assert.equal(list.finished.length, 2);
+  assert.equal(list.latest_finished.id, second.id);
+  assert.equal((await other(`/periods/${second.id}`, { method: 'DELETE' })).status, 404);
+  assert.equal((await api(`/periods/${second.id}`, { method: 'DELETE' })).status, 200);
+  assert.equal((await api(`/periods?today=${plusDays(today, 3)}`)).data.finished.length, 1);
 });

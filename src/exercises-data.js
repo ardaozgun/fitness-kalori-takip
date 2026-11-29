@@ -126,7 +126,9 @@ export const EXERCISES = [
   C('HIIT', ['interval', 'tabata', 'aralıklı antrenman'], null, 'Kısa yüksek tempo + dinlenme aralıkları (ör. 30 sn / 60 sn).', 'Yok'),
 ];
 
-const x = (name, sets, reps, rest = 90, note = '') => ({ name, sets, reps, weight_kg: null, rest_sec: rest, note });
+// x(ad, ana set, tekrar, _eski dinlenme alanı, not); ısınma setleri aşağıda ağır temel hareketlere eklenir
+const x = (name, sets, reps, _rest, note = '') => ({ name, warmup_sets: 0, sets, reps, weight_kg: null, note });
+const HEAVY = new Set(['Squat', 'Bench Press', 'Deadlift', 'Overhead Press', 'Romanian Deadlift', 'Barbell Row', 'Front Squat', 'Leg Press']);
 
 export const TEMPLATES = [
   {
@@ -175,3 +177,12 @@ export const TEMPLATES = [
     ],
   },
 ];
+
+// ağır temel hareketler: günün ilk hareketiyse 2, değilse 1 ısınma seti
+for (const t of TEMPLATES) {
+  for (const d of t.days) {
+    d.exercises.forEach((e, i) => {
+      if (HEAVY.has(e.name)) e.warmup_sets = i === 0 ? 2 : 1;
+    });
+  }
+}

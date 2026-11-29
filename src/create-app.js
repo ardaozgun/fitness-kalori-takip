@@ -12,6 +12,8 @@ import { computeTargets, navyBodyFat, bmi, round, ageFrom, ACTIVITY_LEVELS } fro
 import { buildAnalytics, latestBody, getProfile, addDays } from './analytics.js';
 import { AIError, sanitizePer100 } from './ai.js';
 import { registerFitnessSocialRoutes, userCleanupStatements } from './fitness-social.js';
+import { registerTrackingRoutes, trackingCleanupStatements } from './tracking.js';
+import { registerPeriodRoutes, periodCleanupStatements } from './periods.js';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const ROOT = path.resolve(here, '..');
@@ -232,6 +234,7 @@ export function createApp({ app = express(), db: dbSource, ai, loginRequired = t
   });
 
   app.use('/api/ai/photo', express.json({ limit: '6mb' }));
+  app.use('/api/progress-photos', express.json({ limit: '3mb' }));
   app.use(express.json({ limit: '1mb' }));
 
   // Gövdeli tüm API istekleri JSON olmalı (form tabanlı CSRF'e karşı ek önlem)
@@ -387,6 +390,8 @@ export function createApp({ app = express(), db: dbSource, ai, loginRequired = t
     // uzak veritabanında yabancı anahtar zinciri garanti olmadığından açıkça silinir
     await db.batch([
       ...userCleanupStatements(id),
+      ...trackingCleanupStatements(id),
+      ...periodCleanupStatements(id),
       ['DELETE FROM entries WHERE user_id = ?', id],
       ['DELETE FROM meal_photos WHERE user_id = ?', id],
       ['DELETE FROM custom_foods WHERE user_id = ?', id],
@@ -913,6 +918,8 @@ export function createApp({ app = express(), db: dbSource, ai, loginRequired = t
   const social = registerFitnessSocialRoutes(app, {
     getDb: () => db, HttpError, bad, str, optNum, isDate, todayLocal, dayPayload, daysSummary, isoTime, LOCAL_USER_EMAIL,
   });
+  const tracking = registerTrackingRoutes(app, { getDb: () => db, HttpError, bad, str, optNum, isDate, todayLocal, isoTime });
+  const periods = registerPeriodRoutes(app, { getDb: () => db, HttpError, bad, optNum, isDate, todayLocal, isoTime });
 
   // ── Yönetim (yalnızca site yöneticisi; salt okunur) ────────────────
   const requireAdmin = (req, _res, next) => next(req.user?.is_admin ? undefined : new HttpError(403, 'Bu sayfa yalnızca site yöneticisine açık.'));
@@ -941,7 +948,9 @@ export function createApp({ app = express(), db: dbSource, ai, loginRequired = t
           (SELECT MAX(w.date) FROM workout_sessions w WHERE w.user_id = u.id) AS last_workout_date,
           (SELECT COUNT(*) FROM workout_programs w WHERE w.user_id = u.id) AS program_count,
           (SELECT COUNT(*) FROM friendships f WHERE f.status = 'accepted' AND (f.requester_id = u.id OR f.addressee_id = u.id)) AS friend_count,
-          (SELECT COUNT(*) FROM messages m WHERE m.sender_id = u.id) AS messages_sent
+          (SELECT COUNT(*) FROM messages m WHERE m.sender_id = u.id) AS messages_sent,
+          (SELECT s.steps FROM steps s WHERE s.user_id = u.id ORDER BY s.date DESC LIMIT 1) AS last_steps,
+          (SELECT COUNT(*) FROM progress_photos f WHERE f.user_id = u.id) AS photo_count
         FROM users u LEFT JOIN profiles p ON p.user_id = u.id
         ORDER BY u.member_no`),
       db.get(`SELECT (SELECT COUNT(*) FROM entries) AS entries, (SELECT COUNT(*) FROM saved_menus) AS menus, (SELECT COUNT(*) FROM body_metrics) AS body,
@@ -979,7 +988,7 @@ export function createApp({ app = express(), db: dbSource, ai, loginRequired = t
   app.get('/api/admin/users/:id', requireAdmin, async (req, res) => {
     const user = await adminTarget(req);
     const today = isDate(req.query.today) ? req.query.today : todayLocal();
-    const [profile, targets, body, foods, analytics, activityRows, logins, sessions, fitness] = await Promise.all([
+    const [profile, targets, body, foods, analytics, activityRows, logins, sessions, fitness, trackingData, periodData] = await Promise.all([
       getProfile(db, user.id),
       targetsFor(user.id),
       db.all('SELECT * FROM body_metrics WHERE user_id = ? ORDER BY date DESC LIMIT 365', user.id),
@@ -989,6 +998,8 @@ export function createApp({ app = express(), db: dbSource, ai, loginRequired = t
       db.all('SELECT kind, device, user_agent, created_at FROM logins WHERE user_id = ? ORDER BY id DESC LIMIT 50', user.id),
       db.all('SELECT device, created_at, last_seen_at, expires_at FROM sessions WHERE user_id = ? AND expires_at > ? ORDER BY last_seen_at DESC', user.id, Date.now()),
       social.adminOverview(user.id),
+      tracking.adminTracking(user.id, today),
+      periods.listFor(user.id, today),
     ]);
     const secondsSince = (from) => activityRows.filter((r) => r.date >= from).reduce((t, r) => t + Number(r.seconds), 0);
     const byDay = new Map(activityRows.map((r) => [r.date, Number(r.seconds)]));
@@ -1014,6 +1025,8 @@ export function createApp({ app = express(), db: dbSource, ai, loginRequired = t
       custom_foods: foods.custom,
       usage,
       ...fitness,
+      ...trackingData,
+      periods: periodData,
       logins: logins.map((l) => ({ ...l, created_at: isoTime(l.created_at) })),
       sessions: sessions.map((x) => ({
         device: x.device,
@@ -1049,7 +1062,7 @@ export function createApp({ app = express(), db: dbSource, ai, loginRequired = t
   app.delete('/api/admin/demo-users', requireAdmin, async (req, res) => {
     const demo = await db.all('SELECT id FROM users WHERE email LIKE ?', `%@${DEMO_DOMAIN}`);
     for (const { id } of demo) {
-      await db.batch([...userCleanupStatements(id), ...['entries', 'meal_photos', 'custom_foods', 'saved_menus', 'logins', 'activity', 'body_metrics', 'profiles', 'sessions']
+      await db.batch([...userCleanupStatements(id), ...trackingCleanupStatements(id), ...periodCleanupStatements(id), ...['entries', 'meal_photos', 'custom_foods', 'saved_menus', 'logins', 'activity', 'body_metrics', 'profiles', 'sessions']
         .map((t) => [`DELETE FROM ${t} WHERE user_id = ?`, id])
         .concat([['DELETE FROM users WHERE id = ?', id]])]);
     }

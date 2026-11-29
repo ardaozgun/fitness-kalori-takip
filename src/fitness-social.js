@@ -61,11 +61,11 @@ export function registerFitnessSocialRoutes(app, h) {
   /* ── Programlar ─────────────────────────────────────────────────── */
   function cleanPlanExercise(e, dayLabel) {
     const name = str(e?.name, `${dayLabel}: hareket adı`, { min: 1, max: 80 });
-    const sets = Math.round(optNum(e?.sets, `${name}: set sayısı`, 1, 20) ?? 3);
+    const sets = Math.round(optNum(e?.sets, `${name}: ana set sayısı`, 1, 20) ?? 3);
+    const warmups = Math.round(optNum(e?.warmup_sets, `${name}: ısınma seti`, 0, 10) ?? 0);
     const reps = str(e?.reps == null ? '' : String(e.reps), `${name}: tekrar`, { max: 40 }) || '10';
     const weight = optNum(e?.weight_kg, `${name}: ağırlık`, 0, 1000);
-    const rest = optNum(e?.rest_sec, `${name}: dinlenme`, 0, 900);
-    return { name, sets, reps, weight_kg: weight, rest_sec: rest == null ? null : Math.round(rest), note: str(e?.note ?? '', `${name}: not`, { max: 200 }) };
+    return { name, warmup_sets: warmups, sets, reps, weight_kg: weight, note: str(e?.note ?? '', `${name}: not`, { max: 200 }) };
   }
   function cleanProgram(b) {
     const name = str(b?.name, 'Program adı', { min: 2, max: 80 });
@@ -152,8 +152,88 @@ export function registerFitnessSocialRoutes(app, h) {
 
   app.delete('/api/workouts/programs/:id', async (req, res) => {
     const row = await ownProgram(req.user.id, req.params.id);
-    await db().run('DELETE FROM workout_programs WHERE id = ? AND user_id = ?', row.id, req.user.id);
+    await db().batch([
+      ['DELETE FROM workout_schedule WHERE user_id = ? AND program_id = ?', req.user.id, row.id],
+      ['DELETE FROM workout_programs WHERE id = ? AND user_id = ?', row.id, req.user.id],
+    ]);
     res.json({ ok: true });
+  });
+
+  /* ── Haftalık plan: hangi gün hangi antrenman (ör. Pzt İtiş, Sal Çekiş) ── */
+  const WEEKDAYS = ['Pazartesi', 'Salı', 'Çarşamba', 'Perşembe', 'Cuma', 'Cumartesi', 'Pazar'];
+  async function scheduleFor(userId, end) {
+    const ws = weekStart(end);
+    const [rows, programs, sessions] = await Promise.all([
+      db().all('SELECT weekday, program_id, day_index FROM workout_schedule WHERE user_id = ? ORDER BY weekday', userId),
+      db().all('SELECT id, name, days_json FROM workout_programs WHERE user_id = ?', userId),
+      db().all('SELECT id, date FROM workout_sessions WHERE user_id = ? AND date BETWEEN ? AND ? ORDER BY id', userId, ws, addDays(ws, 6)),
+    ]);
+    const progs = new Map(programs.map((p) => [p.id, { id: p.id, name: p.name, days: json(p.days_json, []) }]));
+    const byWeekday = new Map(rows.map((r) => [Number(r.weekday), r]));
+    const days = WEEKDAYS.map((label, i) => {
+      const date = addDays(ws, i);
+      const r = byWeekday.get(i);
+      const p = r ? progs.get(r.program_id) : null;
+      const day = p?.days?.[Number(r.day_index)] || null;
+      const done = sessions.filter((x) => x.date === date);
+      let status;
+      if (done.length) status = 'done';
+      else if (!day) status = 'rest';
+      else if (date > end) status = 'planned';
+      else if (date === end) status = 'today';
+      else status = 'missed';
+      return {
+        weekday: i,
+        label,
+        date,
+        program_id: day ? p.id : null,
+        program_name: day ? p.name : null,
+        day_index: day ? Number(r.day_index) : null,
+        day_name: day?.name ?? null,
+        exercise_count: day ? day.exercises.length : 0,
+        preview: day ? day.exercises.slice(0, 4).map((e) => ({ name: e.name, sets: e.sets, reps: e.reps, frames: libraryExercise(e.name)?.frames ?? [] })) : [],
+        done: done.length > 0,
+        session_id: done[0]?.id ?? null,
+        status,
+      };
+    });
+    const planned = days.filter((d) => d.program_id);
+    const due = planned.filter((d) => d.date <= end);
+    let next = days.find((d) => d.date === end && d.program_id && !d.done) || days.find((d) => d.date > end && d.program_id) || null;
+    if (!next && planned.length) next = { ...planned[0], date: addDays(planned[0].date, 7), status: 'planned', done: false, session_id: null };
+    return {
+      week_start: ws,
+      today: end,
+      has_plan: planned.length > 0,
+      days,
+      next,
+      completion: { planned: planned.length, due: due.length, done: due.filter((d) => d.done).length, extra: days.filter((d) => !d.program_id && d.done).length },
+    };
+  }
+
+  app.get('/api/workouts/schedule', async (req, res) => res.json(await scheduleFor(req.user.id, today(req))));
+
+  app.put('/api/workouts/schedule', async (req, res) => {
+    const list = Array.isArray(req.body?.days) ? req.body.days : null;
+    if (!list || list.length > 7) throw bad('Haftalık plan geçersiz.');
+    const seen = new Set();
+    const programs = new Map();
+    const inserts = [];
+    for (const d of list) {
+      const wd = Number(d?.weekday);
+      if (!Number.isInteger(wd) || wd < 0 || wd > 6 || seen.has(wd)) throw bad('Haftalık plandaki gün geçersiz.');
+      seen.add(wd);
+      if (d.program_id == null || d.program_id === '') continue; // dinlenme günü
+      const pid = Number(d.program_id);
+      if (!programs.has(pid)) programs.set(pid, await db().get('SELECT id, days_json FROM workout_programs WHERE id = ? AND user_id = ?', pid, req.user.id));
+      const p = programs.get(pid);
+      if (!p) throw bad('Plandaki programlardan biri bulunamadı.');
+      const di = Number(d.day_index ?? 0);
+      if (!Number.isInteger(di) || di < 0 || di >= json(p.days_json, []).length) throw bad('Plandaki program günü geçersiz.');
+      inserts.push(['INSERT INTO workout_schedule (user_id, weekday, program_id, day_index) VALUES (?, ?, ?, ?)', req.user.id, wd, p.id, di]);
+    }
+    await db().batch([['DELETE FROM workout_schedule WHERE user_id = ?', req.user.id], ...inserts]);
+    res.json(await scheduleFor(req.user.id, today(req)));
   });
 
   /* ── Antrenman kayıtları ────────────────────────────────────────── */
@@ -168,6 +248,7 @@ export function registerFitnessSocialRoutes(app, h) {
       weight_kg: weight == null ? null : rnd(weight, 2),
       minutes: minutes == null ? null : rnd(minutes, 1),
       km: km == null ? null : rnd(km, 2),
+      warmup: s?.warmup === true,
       done: s?.done !== false,
     };
   }
@@ -183,16 +264,20 @@ export function registerFitnessSocialRoutes(app, h) {
       if (sets.length > 30) throw bad(`${name}: en fazla 30 set girilebilir.`);
       return { name, note: str(e?.note ?? '', `${name}: not`, { max: 200 }) || undefined, sets: sets.map((s, i) => cleanSet(s, name, i)) };
     });
+    // ısınma setleri hacme ve set sayısına katılmaz
     let volume = 0;
     let setCount = 0;
+    let doneAny = 0;
     for (const e of exercises) {
       for (const s of e.sets) {
         if (!s.done) continue;
+        doneAny++;
+        if (s.warmup) continue;
         setCount++;
         if (s.reps && s.weight_kg) volume += s.reps * s.weight_kg;
       }
     }
-    if (!setCount) throw bad('Kaydetmek için en az bir seti tamamlandı olarak işaretle.');
+    if (!doneAny) throw bad('Kaydetmek için en az bir seti tamamlandı olarak işaretle.');
     let programId = null;
     if (b?.program_id != null && b.program_id !== '') {
       const p = await db().get('SELECT id FROM workout_programs WHERE id = ? AND user_id = ?', Number(b.program_id), userId);
@@ -279,7 +364,7 @@ export function registerFitnessSocialRoutes(app, h) {
       for (const e of json(row.exercises_json, [])) {
         const key = normalize(e.name);
         for (const s of e.sets || []) {
-          if (!s.done || !s.weight_kg || !s.reps) continue;
+          if (!s.done || s.warmup || !s.weight_kg || !s.reps) continue;
           const e1rm = estimate1RM(s.weight_kg, s.reps);
           const cur = best.get(key);
           if (!cur || e1rm > cur.e1rm + 1e-9 || (Math.abs(e1rm - cur.e1rm) < 1e-9 && row.date < cur.date)) {
@@ -339,7 +424,10 @@ export function registerFitnessSocialRoutes(app, h) {
       for (const e of json(r.exercises_json, [])) {
         const key = normalize(e.name);
         frequency.set(key, (frequency.get(key) || 0) + 1);
-        if (!last[key]) last[key] = { name: e.name, date: r.date, sets: (e.sets || []).filter((s) => s.done) };
+        if (!last[key]) {
+          const done = (e.sets || []).filter((s) => s.done);
+          last[key] = { name: e.name, date: r.date, sets: done.filter((s) => !s.warmup), warmups: done.filter((s) => s.warmup) };
+        }
       }
     }
     const records = [...best.entries()]
@@ -577,6 +665,16 @@ export function registerFitnessSocialRoutes(app, h) {
           db().all('SELECT * FROM workout_programs WHERE user_id = ? ORDER BY updated_at DESC LIMIT 20', id),
         ]);
         out.workouts = { sessions: sessions.map((r) => sessionOut(r)), programs: programs.map(programOut) };
+        const [stepRows, goalRow] = await Promise.all([
+          db().all('SELECT date, steps FROM steps WHERE user_id = ? AND date BETWEEN ? AND ? ORDER BY date', id, addDays(end, -6), end),
+          db().get('SELECT step_goal FROM profiles WHERE user_id = ?', id),
+        ]);
+        const byDate = new Map(stepRows.map((r) => [r.date, Number(r.steps)]));
+        out.steps = {
+          goal: Number(goalRow?.step_goal) || 10000,
+          today: byDate.get(end) ?? 0,
+          last7: Array.from({ length: 7 }, (_, i) => { const date = addDays(end, i - 6); return { date, steps: byDate.get(date) ?? 0 }; }),
+        };
       })());
     }
     if (share.share_weight) {
@@ -693,7 +791,9 @@ export function registerFitnessSocialRoutes(app, h) {
       db().get('SELECT COUNT(*) AS n FROM messages WHERE sender_id = ?', userId),
       db().get('SELECT COUNT(*) AS n FROM messages WHERE recipient_id = ?', userId),
     ]);
+    const schedule = await scheduleFor(userId, todayLocal());
     return {
+      schedule: { has_plan: schedule.has_plan, days: schedule.days.map((d) => ({ label: d.label, day_name: d.day_name, program_name: d.program_name, status: d.status })), completion: schedule.completion },
       workouts: sessions.map((r) => sessionOut(r)),
       programs: programs.map(programOut),
       friends: friends.filter((f) => f.status === 'accepted').map((f) => ({ ...personOut(f), since: isoTime(f.responded_at || f.created_at) })),
@@ -703,7 +803,7 @@ export function registerFitnessSocialRoutes(app, h) {
     };
   }
 
-  return { socialSummary, adminOverview };
+  return { socialSummary, adminOverview, scheduleFor };
 }
 
 /** Kullanıcı silinirken temizlenecek sosyal/antrenman satırları */
