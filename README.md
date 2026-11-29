@@ -9,8 +9,10 @@ Antrenman, kalori, makro, kilo ve vücut yağ oranı takip uygulaması. Arkadaş
   - **Haftalık plan:** her güne bir antrenman (ör. Pzt İtiş, Sal Çekiş, Çar Bacak) ya da dinlenme seç. "Hızlı doldur" programı haftaya otomatik yayar. Bu haftanın günleri yapıldı / kaçırıldı / bugün / planlı olarak görünür. Panelde "Bugünün antrenmanı" çıkar.
   - **Hazır programlar:** Tam vücut, İtiş/Çekiş/Bacak, Üst/Alt, Evde ağırlıksız ve Kardiyo. Tek dokunuşla programlarına eklenir ve istediğin gibi düzenlenir.
   - **Hareket kütüphanesi:** 100'den fazla hareket var. Her hareketin **mini animasyonu** (başlangıç ve bitiş pozisyonu sırayla oynar), kas grubu, ekipmanı ve Türkçe ipucu gösterilir. Yazım hatalı arama da çalışır ("benc pres" → Bench Press). Listede olmayan bir hareketi kendi adıyla ekleyebilirsin.
-  - **Antrenman kaydı:**
-    - Bir program gününden "Başla"ya bas ya da serbest antrenman aç.
+  - **Hızlı kaydet:** program kartındaki her günün altında **Kaydet** düğmesi var. Tarih varsayılan olarak bugündür; başka bir gün yaptıysan tarihi değiştirip kaydedersin. Setler programdaki gibi (varsa geçen seferki kilo ve tekrarlarla) kaydedilir. Aynı güne aynı antrenman ikinci kez kaydedilecekse uyarı verilir.
+  - **Antrenman takvimi:** ay görünümünde antrenman yapılan günler yeşil ve gün adıyla ("İtiş", "Bacak") işaretlenir, planlı günler kesikli çerçeveyle görünür. Geçmiş bir güne dokununca o tarihe kayıt eklenir; yapılan güne dokununca kaydın detayı açılır.
+  - **Antrenman kaydı (detaylı):**
+    - Kaydet penceresinde "Detaylı gir"e bas ya da serbest antrenman aç.
     - Her seti kilo ve tekrarla gir, ✓ ile işaretle. Kardiyoda dakika ve km girilir.
     - **Isınma setleri** (I1, I2…) ayrı görünür; hacme ve rekorlara katılmaz.
     - "Geçen sefer" değerleri otomatik dolar.

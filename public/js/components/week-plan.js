@@ -17,15 +17,20 @@ const STATUS = {
 // haftada kaç gün → hangi günler (0 = Pazartesi)
 const PATTERNS = { 1: [0], 2: [0, 3], 3: [0, 2, 4], 4: [0, 1, 3, 4], 5: [0, 1, 2, 3, 4], 6: [0, 1, 2, 3, 4, 5], 7: [0, 1, 2, 3, 4, 5, 6] };
 
-const startHref = (d) => `#/antrenman/basla?program=${d.program_id}&day=${d.day_index}`;
 const dayNum = (date) => Number(date.slice(8, 10));
 
 /** Geniş görünüm: 7 sütun (telefonda yatay kayar) */
-export function weekStrip(schedule) {
+export function weekStrip(schedule, { onDay } = {}) {
   return h('div', { class: 'week-plan' }, schedule.days.map((d) => {
     const st = STATUS[d.status];
-    const href = d.session_id ? `#/antrenman/kayit?id=${d.session_id}` : d.program_id && d.status !== 'missed' ? startHref(d) : d.program_id ? startHref(d) : null;
-    return h(href ? 'a' : 'div', { class: `wp-day st-${d.status}`, href, title: d.day_name ? `${d.label}: ${d.day_name}` : `${d.label}: dinlenme` },
+    const href = d.session_id ? `#/antrenman/kayit?id=${d.session_id}` : null;
+    // yapılmamış, bugün ya da geçmiş günler: o tarihe kayıt ekle
+    const canLog = !href && d.date <= schedule.today && onDay;
+    const tag = href ? 'a' : canLog ? 'button' : 'div';
+    return h(tag, {
+      class: `wp-day st-${d.status}`, href, type: canLog ? 'button' : null, onclick: canLog ? () => onDay(d) : null,
+      title: d.day_name ? `${d.label}: ${d.day_name}${canLog ? ' · kaydetmek için dokun' : ''}` : `${d.label}: dinlenme`,
+    },
       h('div', { class: 'wp-top' },
         h('span', { class: 'wp-wd' }, WEEKDAY_SHORT[d.weekday]),
         h('span', { class: 'wp-date num' }, dayNum(d.date))),

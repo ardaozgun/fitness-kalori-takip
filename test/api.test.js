@@ -1148,3 +1148,23 @@ test('forma girme dönemi: başlat, ilerleme, erken bitir, süre dolunca analiz'
   assert.equal((await api(`/periods/${second.id}`, { method: 'DELETE' })).status, 200);
   assert.equal((await api(`/periods?today=${plusDays(today, 3)}`)).data.finished.length, 1);
 });
+
+test('antrenman takvimi: tarih aralığındaki kayıtlar ve geçmiş bir güne kayıt', async () => {
+  const api = client();
+  const other = client();
+  await reg(api, 'Takvimci', 'takvimci@test.com');
+  await reg(other, 'Başka Takvimci', 'baska-takvimci@test.com');
+  const p = (await api('/workouts/programs', { method: 'POST', body: { template: 'ppl' } })).data.program;
+  const d1 = plusDays(today, -3);
+  const d2 = plusDays(today, -40);
+  for (const date of [d1, d2, today]) {
+    await api('/workouts/sessions', { method: 'POST', body: { date, program_id: p.id, program_name: p.name, day_name: p.days[0].name, exercises: [{ name: 'Bench Press', sets: [{ reps: 8, weight_kg: 60 }] }] } });
+  }
+  await other('/workouts/sessions', { method: 'POST', body: { date: d1, exercises: [{ name: 'Squat', sets: [{ reps: 5, weight_kg: 80 }] }] } });
+  const month = (await api(`/workouts/sessions?from=${plusDays(today, -10)}&to=${today}`)).data.sessions;
+  assert.deepEqual(month.map((x) => x.date), [d1, today]);
+  assert.equal(month[0].day_name, p.days[0].name);
+  assert.equal(month[0].exercises, undefined); // takvim için kısa özet
+  assert.equal((await api(`/workouts/sessions?from=${plusDays(today, 1)}&to=${plusDays(today, 5)}`)).data.sessions.length, 0);
+  assert.equal((await api('/workouts/sessions?limit=2')).data.sessions.length, 2);
+});

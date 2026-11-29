@@ -4,6 +4,8 @@ import {
 } from '../ui.js';
 import { showExercise, loadLibrary } from '../components/exercise-picker.js';
 import { weekStrip, editSchedule } from '../components/week-plan.js';
+import { quickLogDialog } from '../components/quick-log.js';
+import { workoutCalendar } from '../components/workout-calendar.js';
 
 const DRAFT_KEY = 'workout-draft';
 export function readDraft() {
@@ -120,14 +122,17 @@ export async function render(root, ctx) {
         h('b', { title: d.name }, d.name),
         h('span', {}, `${d.exercises.length} hareket · ${totalSets(d)} set`),
         h('div', { class: 'thumbs-row' }, d.exercises.slice(0, 4).map((e) => exerciseAnim(e.frames, { size: 'xs', alt: e.name }))),
-        h('a', { class: 'btn btn-sm btn-primary', href: `#/antrenman/basla?program=${p.id}&day=${i}`, style: { marginTop: '10px' } }, icon('play'), 'Başla')))));
+        h('button', {
+          class: 'btn btn-sm btn-primary', type: 'button', style: { marginTop: '10px' },
+          onclick: () => quickLogDialog({ programs: programs.programs, programId: p.id, dayIndex: i, navigate: ctx.navigate, onSaved: reloadKeep }),
+        }, icon('check'), 'Kaydet')))));
   }
 
   function planCard() {
     const list = programs.programs;
     if (!list.length) return null;
     const c = schedule.completion;
-    const reload = () => ctx.navigate('/antrenman?tab=programlar&keepScroll=1');
+    const reload = reloadKeep;
     const edit = () => editSchedule(list, schedule, reload);
     return h('div', { class: 'card', style: { marginBottom: '16px' } },
       h('div', { class: 'card-head' },
@@ -137,8 +142,14 @@ export async function render(root, ctx) {
               ? `Bu hafta ${c.done}/${c.due} antrenman yapıldı · toplam ${c.planned} gün planlı${c.extra ? ` · +${c.extra} ekstra` : ''}`
               : 'Hangi gün hangi antrenmanı yapacağını seç'))),
         h('button', { class: `btn btn-sm${schedule.has_plan ? '' : ' btn-primary'}`, type: 'button', onclick: edit }, icon(schedule.has_plan ? 'pencil' : 'plus'), schedule.has_plan ? 'Planı düzenle' : 'Plan oluştur')),
-      schedule.has_plan ? weekStrip(schedule) : h('div', { class: 'week-plan-empty' },
+      schedule.has_plan ? weekStrip(schedule, {
+        onDay: (d) => quickLogDialog({ programs: list, programId: d.program_id ?? undefined, dayIndex: d.day_index ?? 0, date: d.date, navigate: ctx.navigate, onSaved: reloadKeep }),
+      }) : h('div', { class: 'week-plan-empty' },
         h('p', { class: 'small muted' }, 'Örnek: Pazartesi İtiş, Salı Çekiş, Çarşamba Bacak, Perşembe dinlenme… Plan yapınca o günün antrenmanı panelde seni bekler; yaptığın ve kaçırdığın günleri buradan takip edersin.')));
+  }
+
+  function reloadKeep() {
+    ctx.navigate('/antrenman?tab=programlar&keepScroll=1');
   }
 
   async function renderPrograms() {
@@ -148,11 +159,13 @@ export async function render(root, ctx) {
       draft ? h('div', { class: 'alert info', style: { marginBottom: '16px' } }, h('span', { class: 'ico' }, icon('timer')),
         h('div', { style: { flex: 1 } }, h('b', {}, 'Devam eden bir antrenmanın var: '), draft.day_name || draft.program_name || 'Serbest antrenman', '. '),
         h('a', { href: '#/antrenman/basla', class: 'btn btn-sm btn-primary' }, 'Devam et')) : null,
-      list.length
-        ? h('div', { class: 'stack' }, list.map(programCard))
-        : h('div', { class: 'card' }, emptyState('list', 'Henüz programın yok',
-          'Kendi programını oluştur ya da aşağıdaki hazır programlardan biriyle başla. Programsız serbest antrenman da kaydedebilirsin.',
-          h('a', { class: 'btn btn-primary', href: '#/antrenman/program' }, icon('plus'), 'Program oluştur'))),
+      h('div', { class: 'grid grid-main' },
+        list.length
+          ? h('div', { class: 'stack' }, list.map(programCard))
+          : h('div', { class: 'card' }, emptyState('list', 'Henüz programın yok',
+            'Kendi programını oluştur ya da aşağıdaki hazır programlardan biriyle başla. Programsız serbest antrenman da kaydedebilirsin.',
+            h('a', { class: 'btn btn-primary', href: '#/antrenman/program' }, icon('plus'), 'Program oluştur'))),
+        workoutCalendar({ programs: list, schedule, navigate: ctx.navigate, onChanged: reloadKeep })),
       h('div', { class: 'section-title', style: { marginTop: '28px' } }, 'Hazır programlar'),
       h('div', { class: 'template-grid' }, templates.templates.map((t) => h('button', { type: 'button', class: 'template-card', onclick: () => templateDialog(t) },
         h('div', { class: 'imgs' }, t.days.flatMap((d) => d.exercises).filter((e) => e.frames.length).slice(0, 4).map((e) => exerciseAnim(e.frames, { size: 'sm', alt: e.name }))),
@@ -171,7 +184,7 @@ export async function render(root, ctx) {
         h('div', { class: 'card' },
           h('div', { class: 'card-head' }, h('h2', {}, 'Geçmiş antrenmanlar'), h('span', { class: 'sub' }, `${fmt0(stats.total_sessions)} kayıt`)),
           sessions.sessions.length ? h('div', {}, sessions.sessions.map(sessionRow))
-            : emptyState('calendar', 'Henüz antrenman kaydın yok', 'Bir programdan "Başla"ya bas ya da serbest antrenman kaydet.',
+            : emptyState('calendar', 'Henüz antrenman kaydın yok', 'Bir program gününde "Kaydet"e bas ya da serbest antrenman kaydet.',
               h('a', { class: 'btn btn-primary', href: '#/antrenman/basla' }, icon('play'), 'Antrenmana başla')))),
       h('div', { class: 'card' },
         h('div', { class: 'card-head' }, h('div', { class: 'title-row' }, iconTile('trophy', 'amber', 'sm'), h('h2', {}, 'Kişisel rekorlar')), h('span', { class: 'sub' }, 'En iyi set')),

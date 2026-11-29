@@ -4,6 +4,7 @@ import {
   icon, iconTile, emptyState, exerciseAnim, toast, errorToast,
 } from '../ui.js';
 import { weekDots } from '../components/week-plan.js';
+import { quickLogDialog } from '../components/quick-log.js';
 import { periodCta, periodBar, startPeriodDialog, durationAdj } from '../components/period.js';
 import { makeChart, axes, colors, referenceLine, chartsAvailable } from '../charts.js';
 
@@ -89,7 +90,7 @@ export async function render(root, ctx) {
         h('p', { class: 'hero-sub' }, fmtLongDate(today), ctx.loginRequired && ctx.user.member_no ? ` · Üye ${memberNo(ctx.user.member_no)}` : '')),
       h('div', { class: 'row' },
         period ? h('a', { class: 'btn white', href: '#/ekle' }, icon('plus'), 'Yemek ekle') : null,
-        h('a', { class: `btn${period ? '' : ' white'}`, href: startHref }, icon('play'), 'Antrenman'))),
+        h('a', { class: `btn${period ? '' : ' white'}`, href: '#/antrenman' }, icon('dumbbell'), 'Antrenman'))),
     h('div', { class: 'hero-stats' },
       period ? h('div', { class: 'hero-stat' }, h('div', { class: 'l' }, 'Kalan kalori'), h('div', { class: 'v' }, fmt0(Math.max(0, t.calorie_goal - consumed)), h('small', {}, ' kcal'))) : null,
       h('div', { class: 'hero-stat' }, h('div', { class: 'l' }, 'Bu hafta'), h('div', { class: 'v' }, fmt0(tw.sessions), h('small', {}, schedule.has_plan ? ` / ${schedule.completion.planned} antrenman` : ' antrenman'))),
@@ -159,7 +160,12 @@ export async function render(root, ctx) {
         h('div', { class: 'info' }, h('b', {}, e.name)),
         h('div', { class: 'sets' }, `${e.warmup_sets ? `${e.warmup_sets}I + ` : ''}${e.sets} × ${e.reps}`)))),
       nextDay.exercises.length > 4 ? h('div', { class: 'small muted', style: { marginTop: '6px' } }, `+${nextDay.exercises.length - 4} hareket daha`) : null,
-      h('a', { class: 'btn btn-primary btn-block', style: { marginTop: '14px' }, href: startHref }, icon('play'), nextLabel && nextLabel !== 'Bugün' ? 'Şimdi başla' : 'Başla'))
+      h('div', { class: 'row nowrap', style: { marginTop: '14px' } },
+        h('button', {
+          class: 'btn btn-primary', type: 'button', style: { flex: 1 },
+          onclick: () => quickLogDialog({ programs: programs.programs, programId: nextProgram.id, dayIndex: nextDayIdx, navigate: ctx.navigate, onSaved: () => ctx.navigate('/panel') }),
+        }, icon('check'), 'Bugüne kaydet'),
+        h('a', { class: 'btn', href: startHref, title: 'Setleri kilo ve tekrarla tek tek gir' }, icon('pencil'), 'Detaylı')))
       : emptyState('dumbbell', 'Henüz programın yok', 'Hazır programlardan birini seç ya da kendi programını oluştur.',
         h('a', { class: 'btn btn-primary btn-sm', href: '#/antrenman' }, icon('plus'), 'Program seç')),
     planBlock || (programs.programs.length ? h('a', { class: 'small', href: '#/antrenman', style: { display: 'inline-block', marginTop: '12px' } }, 'Haftalık plan oluştur: hangi gün hangi antrenman →') : null));
@@ -196,7 +202,7 @@ export async function render(root, ctx) {
   const quick = h('div', { class: 'quick-actions' },
     period ? h('a', { href: '#/ekle?tab=text' }, iconTile('utensils', 'orange', 'sm'), 'Yemek ekle')
       : h('a', { href: '#/ekle' }, iconTile('flame', 'orange', 'sm'), 'Forma gir'),
-    h('a', { href: startHref }, iconTile('play', 'brand', 'sm'), 'Antrenmana başla'),
+    h('a', { href: '#/antrenman' }, iconTile('dumbbell', 'brand', 'sm'), 'Antrenman kaydet'),
     h('a', { href: '#/form' }, iconTile('camera', 'pink', 'sm'), 'Form fotoğrafı'),
     h('a', { href: '#/vucut' }, iconTile('scale', 'green', 'sm'), 'Kilo / yağ gir'),
     h('a', { href: '#/arkadaslar' }, iconTile('users', 'violet', 'sm'), 'Arkadaşlar'));

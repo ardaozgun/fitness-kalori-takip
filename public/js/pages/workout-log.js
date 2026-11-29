@@ -100,8 +100,9 @@ export async function render(root, ctx) {
       const { program } = await api(`/workouts/programs/${Number(ctx.params.program)}`);
       const dayIdx = Math.min(Math.max(Number(ctx.params.day) || 0, 0), program.days.length - 1);
       const day = program.days[dayIdx];
+      const pickedDate = /^\d{4}-\d{2}-\d{2}$/.test(ctx.params.date || '') && ctx.params.date <= todayStr() ? ctx.params.date : todayStr();
       draft = {
-        started_at: Date.now(), date: todayStr(), notes: '', program_id: program.id, program_name: program.name, day_name: day.name, day_index: dayIdx,
+        started_at: pickedDate === todayStr() ? Date.now() : null, date: pickedDate, notes: '', program_id: program.id, program_name: program.name, day_name: day.name, day_index: dayIdx,
         exercises: day.exercises.map(fromPlan),
       };
     }

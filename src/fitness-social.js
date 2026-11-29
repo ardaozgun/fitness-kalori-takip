@@ -318,6 +318,11 @@ export function registerFitnessSocialRoutes(app, h) {
   };
 
   app.get('/api/workouts/sessions', async (req, res) => {
+    // ?from=&to= verilirse o tarih aralığı (takvim için), yoksa en son kayıtlar
+    if (isDate(req.query.from) && isDate(req.query.to)) {
+      const rows = await db().all('SELECT * FROM workout_sessions WHERE user_id = ? AND date BETWEEN ? AND ? ORDER BY date, id LIMIT 500', req.user.id, req.query.from, req.query.to);
+      return res.json({ sessions: rows.map((r) => sessionOut(r, { full: false })) });
+    }
     const limit = Math.min(Math.max(Number(req.query.limit) || 30, 1), 200);
     const rows = await db().all('SELECT * FROM workout_sessions WHERE user_id = ? ORDER BY date DESC, id DESC LIMIT ?', req.user.id, limit);
     res.json({ sessions: rows.map((r) => sessionOut(r)) });
