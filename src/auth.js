@@ -75,10 +75,11 @@ export function sessionMiddleware(getDb) {
     const token = parseCookies(req.headers.cookie)[SESSION_COOKIE];
     if (token) {
       const row = await getDb().get(`
-        SELECT u.id, u.email, u.name, u.member_no, s.expires_at
+        SELECT u.id, u.email, u.name, u.member_no, u.banned_at, s.expires_at
         FROM sessions s JOIN users u ON u.id = s.user_id
         WHERE s.token_hash = ?`, sha256(token));
-      if (row && row.expires_at > Date.now()) {
+      // banlanan üyenin oturumu geçersizdir
+      if (row && row.expires_at > Date.now() && !row.banned_at) {
         req.user = { id: row.id, email: row.email, name: row.name, member_no: row.member_no };
         req.sessionTokenHash = sha256(token);
       }

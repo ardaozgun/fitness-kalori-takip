@@ -51,7 +51,7 @@ before(async () => {
     const { default: pg } = await import('pg');
     const c = new pg.Client({ connectionString: PG_URL });
     await c.connect();
-    await c.query('DROP TABLE IF EXISTS diet_periods, progress_photos, steps, workout_schedule, messages, friendships, workout_sessions, workout_programs, activity, logins, counters, saved_menus, body_metrics, custom_foods, entries, meal_photos, profiles, sessions, users CASCADE');
+    await c.query('DROP TABLE IF EXISTS telegram_prompts, telegram_links, announcement_reads, announcements, diet_periods, progress_photos, steps, workout_schedule, messages, friendships, workout_sessions, workout_programs, activity, logins, counters, saved_menus, body_metrics, custom_foods, entries, meal_photos, profiles, sessions, users CASCADE');
     await c.end();
   }
   const listen = (app) => new Promise((resolve) => {
@@ -1167,4 +1167,233 @@ test('antrenman takvimi: tarih aralığındaki kayıtlar ve geçmiş bir güne k
   assert.equal(month[0].exercises, undefined); // takvim için kısa özet
   assert.equal((await api(`/workouts/sessions?from=${plusDays(today, 1)}&to=${plusDays(today, 5)}`)).data.sessions.length, 0);
   assert.equal((await api('/workouts/sessions?limit=2')).data.sessions.length, 2);
+});
+
+/* ── Ban, duyuru, üye listesi ──────────────────────────────────────── */
+async function adminServer(extra = {}) {
+  const db = await freshDb();
+  const listen = (app) => new Promise((resolve) => { const x = app.listen(0, '127.0.0.1', () => resolve(x)); });
+  const s = await listen(createApp({ db, ai: createAI({ client: fakeClient, foods: FOODS }), authLimit: { windowMs: 60_000, max: 1000 }, ...extra }));
+  return { db, s, root: () => `http://127.0.0.1:${s.address().port}` };
+}
+
+test('tüm üyeler listesi, çevrimiçi sayısı ve listeden arkadaş ekleme', async () => {
+  const { s, root } = await adminServer();
+  try {
+    const a = client(root);
+    const b = client(root);
+    const c = client(root);
+    const ua = await reg(a, 'Liste A', 'liste-a@test.com');
+    const ub = await reg(b, 'Liste B', 'liste-b@test.com');
+    await reg(c, 'Liste C', 'liste-c@test.com');
+    await a('/activity/ping', { method: 'POST', body: { date: today } });
+    await b('/activity/ping', { method: 'POST', body: { date: today } });
+    const list = (await c('/users')).data;
+    assert.ok(list.users.length >= 3);
+    assert.ok(list.online_count >= 2);
+    assert.equal(list.users.find((u) => u.id === ua.id).online, true);
+    assert.equal(list.users.find((u) => u.name === 'Liste C').relation, 'me');
+    assert.equal((await c('/users/online')).data.online_count, list.online_count);
+    // + ile ekle
+    const sent = await c('/friends/requests', { method: 'POST', body: { user_id: ub.id } });
+    assert.equal(sent.status, 201);
+    assert.equal((await c('/users')).data.users.find((u) => u.id === ub.id).relation, 'outgoing');
+    const fromB = (await b('/users')).data.users.find((u) => u.name === 'Liste C');
+    assert.equal(fromB.relation, 'incoming');
+    await b(`/friends/requests/${fromB.request_id}/accept`, { method: 'POST' });
+    assert.equal((await c('/users')).data.users.find((u) => u.id === ub.id).relation, 'friend');
+    assert.equal((await c('/friends/requests', { method: 'POST', body: { user_id: 999999 } })).status, 404);
+  } finally {
+    s.close();
+  }
+});
+
+test('yönetici: ban (giriş ve oturum kapanır, listelerden çıkar), ban kaldırma ve herkese duyuru', async () => {
+  const { s, root } = await adminServer({ adminEmails: ['patron-ban@test.com'] });
+  try {
+    const boss = client(root);
+    const u = client(root);
+    const friend = client(root);
+    const ub = await reg(boss, 'Patron', 'patron-ban@test.com');
+    const uu = await reg(u, 'Kural Bozan', 'kural@test.com');
+    await reg(friend, 'Arkadaşı', 'kural-arkadas@test.com');
+    await friend('/friends/requests', { method: 'POST', body: { user_id: uu.id } });
+    await u(`/friends/requests/${(await u('/friends')).data.incoming[0].request_id}/accept`, { method: 'POST' });
+    assert.equal((await u('/friends/requests', { method: 'POST', body: { user_id: ub.id } })).status, 201);
+    assert.equal((await u(`/admin/users/${ub.id}/ban`, { method: 'POST', body: {} })).status, 403);
+    assert.equal((await boss(`/admin/users/${ub.id}/ban`, { method: 'POST', body: {} })).status, 400); // kendini banlayamaz
+    assert.equal((await boss(`/admin/users/${uu.id}/ban`, { method: 'POST', body: { reason: 'Spam' } })).status, 200);
+    assert.equal((await u('/entries')).status, 401); // oturum kapandı
+    const login = await u('/auth/login', { method: 'POST', body: { email: 'kural@test.com', password: '123456' } });
+    assert.equal(login.status, 403);
+    assert.match(login.data.error, /Spam/);
+    assert.ok(!(await friend('/users')).data.users.some((x) => x.id === uu.id));
+    assert.equal((await friend('/friends')).data.friends.length, 0);
+    assert.equal((await friend('/friends/requests', { method: 'POST', body: { user_id: uu.id } })).status, 404);
+    const row = (await boss('/admin/users')).data.users.find((x) => x.id === uu.id);
+    assert.ok(row.banned_at);
+    assert.equal(row.ban_reason, 'Spam');
+    assert.equal((await boss(`/admin/users/${uu.id}/unban`, { method: 'POST' })).status, 200);
+    assert.equal((await u('/auth/login', { method: 'POST', body: { email: 'kural@test.com', password: '123456' } })).status, 200);
+
+    // duyuru
+    assert.equal((await friend('/admin/announcements', { method: 'POST', body: { body: 'Merhaba' } })).status, 403);
+    assert.equal((await friend('/announcements/current')).data.announcement, null);
+    const ann = await boss('/admin/announcements', { method: 'POST', body: { body: 'Pazar günü toplu yürüyüş var! 🚶' } });
+    assert.equal(ann.status, 201);
+    const cur = (await friend('/announcements/current')).data.announcement;
+    assert.equal(cur.body, 'Pazar günü toplu yürüyüş var! 🚶');
+    await friend(`/announcements/${cur.id}/dismiss`, { method: 'POST' });
+    assert.equal((await friend('/announcements/current')).data.announcement, null);
+    assert.equal((await u('/announcements/current')).data.announcement.id, cur.id);
+    assert.equal((await boss('/admin/announcements')).data.announcements[0].reads, 1);
+    await boss(`/admin/announcements/${cur.id}`, { method: 'DELETE' });
+    assert.equal((await u('/announcements/current')).data.announcement, null);
+  } finally {
+    s.close();
+  }
+});
+
+/* ── Telegram botu ─────────────────────────────────────────────────── */
+test('Telegram: bağlama, 23:59 adım sorusu (cevap sorulan güne yazılır), /adim, bugünkü program, duyuru', async () => {
+  const sent = [];
+  let mid = 1000;
+  const fakeTg = {
+    enabled: true,
+    async call(method, payload = {}) {
+      sent.push({ method, ...payload });
+      if (method === 'getMe') return { username: 'FitTestBot' };
+      if (method === 'sendMessage') return { message_id: ++mid };
+      if (method === 'getWebhookInfo') return { url: '', pending_update_count: 0 };
+      return true;
+    },
+  };
+  // 1 Ocak 2027 23:59 (Türkiye) = 20:59 UTC
+  let now = Date.parse('2027-01-01T20:59:00Z');
+  const { s, root } = await adminServer({
+    adminEmails: ['tg-yonetici@test.com'],
+    clock: () => now,
+    telegram: fakeTg,
+    telegramConfig: { token: 't', webhookSecret: 'kanca', cronSecret: 'gece', timeZone: 'Europe/Istanbul' },
+  });
+  const hook = (text, extra = {}) => fetch(`${root()}/api/telegram/webhook`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', 'x-telegram-bot-api-secret-token': 'kanca' },
+    body: JSON.stringify({ update_id: 1, message: { message_id: 1, chat: { id: 555, type: 'private' }, from: { id: 555, username: 'arda' }, text, ...extra } }),
+  });
+  const lastText = () => sent.filter((m) => m.method === 'sendMessage').at(-1)?.text || '';
+  const cron = (auth = 'Bearer gece') => fetch(`${root()}/api/telegram/cron`, { headers: auth ? { authorization: auth } : {} });
+  try {
+    const boss = client(root);
+    const api = client(root);
+    await reg(boss, 'TG Yönetici', 'tg-yonetici@test.com');
+    await reg(api, 'Arda Tg', 'arda-tg@test.com');
+    let st = (await api('/telegram/status')).data;
+    assert.deepEqual([st.enabled, st.linked, st.bot_username], [true, false, 'FitTestBot']);
+    const link = (await api('/telegram/link', { method: 'POST' })).data;
+    const token = /start=([A-Za-z0-9_-]+)/.exec(link.url)[1];
+    assert.match(link.url, /^https:\/\/t\.me\/FitTestBot\?start=/);
+    // gizli başlık olmadan reddedilir
+    assert.equal((await fetch(`${root()}/api/telegram/webhook`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}' })).status, 401);
+    // bağlanmamış sohbet
+    await hook('merhaba');
+    assert.match(lastText(), /Telegram'ı bağla/);
+    await hook(`/start ${token}`);
+    assert.match(lastText(), /Hesabın bağlandı: Arda Tg/);
+    st = (await api('/telegram/status')).data;
+    assert.deepEqual([st.linked, st.username, st.steps_reminder], [true, 'arda', true]);
+    await hook(`/start ${token}`); // kod tek kullanımlık
+    assert.match(lastText(), /süresi dolmuş/);
+
+    // gece sorusu
+    assert.equal((await cron(null)).status, 401);
+    assert.equal((await cron('Bearer yanlis')).status, 401);
+    const r1 = await (await cron()).json();
+    assert.deepEqual(r1, { date: '2027-01-01', sent: 1, skipped: 0, failed: 0 });
+    const q = sent.filter((m) => m.method === 'sendMessage').at(-1);
+    assert.equal(q.chat_id, '555');
+    assert.match(q.text, /1 Ocak günü kaç adım attın/);
+    assert.equal(q.reply_markup.force_reply, true);
+    assert.equal((await (await cron()).json()).skipped, 1); // aynı gün ikinci kez sormaz
+
+    // ertesi sabah 09:00 cevap → 1 Ocak'a yazılır
+    now = Date.parse('2027-01-02T06:00:00Z');
+    await hook('8.500');
+    assert.match(lastText(), /1 Ocak: 8\.500 adım kaydedildi/);
+    assert.equal((await api('/steps?end=2027-01-01&days=1')).data.days[0].steps, 8500);
+    // bekleyen soru kalmadı → yeni sayı bugüne (2 Ocak)
+    await hook('3000');
+    assert.match(lastText(), /2 Ocak: 3\.000 adım/);
+    await hook('/adim 4200');
+    assert.equal((await api('/steps?end=2027-01-02&days=1')).data.days[0].steps, 4200);
+    await hook('/adim 999999');
+    assert.match(lastText(), /çok büyük/);
+
+    // 2 Ocak gecesi sorulan soruya 3 Ocak'ta "yanıtla" ile cevap
+    now = Date.parse('2027-01-02T20:59:30Z');
+    await cron();
+    const q2 = mid;
+    now = Date.parse('2027-01-03T08:00:00Z');
+    await hook('12000', { reply_to_message: { message_id: q2 } });
+    assert.match(lastText(), /2 Ocak: 12\.000 adım/);
+    assert.equal((await api('/steps?end=2027-01-02&days=1')).data.days[0].steps, 12000);
+
+    // bugünkü programım
+    await hook('📋 Bugünkü programım');
+    assert.match(lastText(), /Haftalık planın yok/);
+    const prog = (await api('/workouts/programs', { method: 'POST', body: { template: 'ppl' } })).data.program;
+    // 3 Ocak 2027 Pazar → weekday 6
+    await api('/workouts/schedule?today=2027-01-03', { method: 'PUT', body: { days: [{ weekday: 6, program_id: prog.id, day_index: 2 }] } });
+    await hook('/program');
+    assert.match(lastText(), new RegExp(`Bugün \\(Pazar\\)\\n${prog.days[2].name}`));
+    assert.match(lastText(), /Squat — 2 ısınma \+ 4×6-8/);
+    await hook('bunu anlamaz');
+    assert.match(lastText(), /anlayamadım/);
+
+    // /durdur → gece sorulmaz
+    await hook('/durdur');
+    now = Date.parse('2027-01-03T20:59:00Z');
+    assert.equal((await (await cron()).json()).sent, 0);
+    await hook('/baslat');
+    assert.equal((await (await cron()).json()).sent, 1);
+
+    // duyuru Telegram'a da gider
+    const ann = await boss('/admin/announcements', { method: 'POST', body: { body: 'Yarın bakım var', telegram: true } });
+    assert.equal(ann.data.telegram_sent, 1);
+    assert.match(lastText(), /📣 Duyuru\n\nYarın bakım var/);
+
+    // yönetim: kurulum
+    const setup = await boss('/admin/telegram/setup', { method: 'POST' });
+    assert.equal(setup.status, 200);
+    const wh = sent.find((m) => m.method === 'setWebhook');
+    assert.match(wh.url, /\/api\/telegram\/webhook$/);
+    assert.equal(wh.secret_token, 'kanca');
+    const info = (await boss('/admin/telegram')).data;
+    assert.deepEqual([info.enabled, info.cron_ready, info.linked_users], [true, true, 1]);
+    assert.equal((await api('/admin/telegram')).status, 403);
+
+    // banlanan üye botu kullanamaz
+    const uid = (await api('/auth/me')).data.user.id;
+    await boss(`/admin/users/${uid}/ban`, { method: 'POST', body: {} });
+    await hook('5000');
+    assert.match(lastText(), /askıya/);
+    now = Date.parse('2027-01-04T20:59:00Z');
+    assert.equal((await (await cron()).json()).sent, 0);
+    // bağlantıyı kaldır
+    await boss(`/admin/users/${uid}/unban`, { method: 'POST' });
+    await api('/auth/login', { method: 'POST', body: { email: 'arda-tg@test.com', password: '123456' } });
+    await api('/telegram/link', { method: 'DELETE' });
+    assert.equal((await api('/telegram/status')).data.linked, false);
+  } finally {
+    s.close();
+  }
+});
+
+test('Telegram kapalıyken bağlama ve webhook çalışmaz', async () => {
+  const api = client();
+  await reg(api, 'Tgsiz', 'tgsiz@test.com');
+  assert.equal((await api('/telegram/status')).data.enabled, false);
+  assert.equal((await api('/telegram/link', { method: 'POST' })).status, 503);
+  assert.equal((await fetch(`${base}/api/telegram/webhook`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}' })).status, 404);
+  assert.equal((await fetch(`${base}/api/telegram/cron`)).status, 401);
 });

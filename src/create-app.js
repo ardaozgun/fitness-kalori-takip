@@ -14,6 +14,9 @@ import { AIError, sanitizePer100 } from './ai.js';
 import { registerFitnessSocialRoutes, userCleanupStatements } from './fitness-social.js';
 import { registerTrackingRoutes, trackingCleanupStatements } from './tracking.js';
 import { registerPeriodRoutes, periodCleanupStatements } from './periods.js';
+import { registerCommunityRoutes, communityCleanupStatements } from './community.js';
+import { registerTelegramRoutes, telegramCleanupStatements } from './telegram-bot.js';
+import { createTelegramClient } from './telegram.js';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const ROOT = path.resolve(here, '..');
@@ -199,7 +202,8 @@ export const LOCAL_USER_EMAIL = 'yerel@kalori.local';
  *   başarısız olduğunda bir sonraki istekte yeniden denenir (sunucusuz ortamda geçici hatalara karşı).
  *   loginRequired: false ise giriş istenmez; tüm istekler tek bir yerel kullanıcıya ait olur.
  */
-export function createApp({ app = express(), db: dbSource, ai, loginRequired = true, adminEmails = [], clock = () => Date.now(), authLimit = { windowMs: 15 * 60_000, max: 30 } }) {
+export function createApp({ app = express(), db: dbSource, ai, loginRequired = true, adminEmails = [], clock = () => Date.now(), authLimit = { windowMs: 15 * 60_000, max: 30 },
+  telegram = createTelegramClient(), telegramConfig = {} }) {
   const ADMIN_EMAILS = adminEmails.map((e) => String(e).trim().toLowerCase()).filter(Boolean);
   /** Yönetici: ADMIN_EMAILS tanımlıysa o e-postalar, değilse 1 numaralı üye (#001). Girişsiz modda kimse. */
   const isAdminUser = (u) => loginRequired && Boolean(u) && (ADMIN_EMAILS.length ? ADMIN_EMAILS.includes(String(u.email).toLowerCase()) : u.member_no === 1);
@@ -355,6 +359,7 @@ export function createApp({ app = express(), db: dbSource, ai, loginRequired = t
     const user = email ? await userByEmail(email) : null;
     const ok = verifyPassword(password, user ? user.password_hash : DUMMY_HASH);
     if (!user || !ok) throw new HttpError(401, 'E-posta veya şifre hatalı.');
+    if (user.banned_at) throw new HttpError(403, `Hesabın site yöneticisi tarafından askıya alındı.${user.ban_reason ? ` Sebep: ${user.ban_reason}` : ''}`);
     await createSession(db, req, res, user.id, 'login');
     res.json({ user: { id: user.id, email: user.email, name: user.name, member_no: user.member_no } });
   });
@@ -392,6 +397,8 @@ export function createApp({ app = express(), db: dbSource, ai, loginRequired = t
       ...userCleanupStatements(id),
       ...trackingCleanupStatements(id),
       ...periodCleanupStatements(id),
+      ...communityCleanupStatements(id),
+      ...telegramCleanupStatements(id),
       ['DELETE FROM entries WHERE user_id = ?', id],
       ['DELETE FROM meal_photos WHERE user_id = ?', id],
       ['DELETE FROM custom_foods WHERE user_id = ?', id],
@@ -408,7 +415,9 @@ export function createApp({ app = express(), db: dbSource, ai, loginRequired = t
   });
 
   // Bundan sonraki tüm /api uçları giriş gerektirir
-  app.use('/api', (req, res, next) => (req.path.startsWith('/auth/') ? next() : requireAuth(req, res, next)));
+  // (Telegram webhook'u ve gece görevi oturumla değil, gizli anahtarla doğrulanır)
+  const PUBLIC_API = new Set(['/telegram/webhook', '/telegram/cron']);
+  app.use('/api', (req, res, next) => (req.path.startsWith('/auth/') || PUBLIC_API.has(req.path) ? next() : requireAuth(req, res, next)));
 
   // ── Uygulamada geçirilen süre ───────────────────────────────────────
   // Sayfa açık ve görünürken tarayıcı dakikada bir sinyal gönderir; her sinyal 1 dakika sayılır.
@@ -923,17 +932,27 @@ export function createApp({ app = express(), db: dbSource, ai, loginRequired = t
 
   // ── Yönetim (yalnızca site yöneticisi; salt okunur) ────────────────
   const requireAdmin = (req, _res, next) => next(req.user?.is_admin ? undefined : new HttpError(403, 'Bu sayfa yalnızca site yöneticisine açık.'));
+
+  // ── Telegram botu, tüm üyeler, duyurular, ban ─────────────────────
+  const tg = registerTelegramRoutes(app, {
+    getDb: () => db, HttpError, bad, clock, telegram, requireAdmin, scheduleFor: social.scheduleFor, ...telegramConfig,
+  });
+  registerCommunityRoutes(app, {
+    getDb: () => db, HttpError, bad, str, isoTime, clock, requireAdmin, isAdminUser, LOCAL_USER_EMAIL, broadcastTelegram: tg.broadcast,
+  });
   async function adminTarget(req) {
-    const u = await db.get('SELECT id, member_no, name, email, phone, created_at FROM users WHERE id = ?', Number(req.params.id));
+    const u = await db.get('SELECT id, member_no, name, email, phone, created_at, banned_at, ban_reason, telegram_chat_id, telegram_username FROM users WHERE id = ?', Number(req.params.id));
     if (!u) throw new HttpError(404, 'Üye bulunamadı.');
-    return { ...u, created_at: isoTime(u.created_at), is_admin: isAdminUser(u), local: u.email === LOCAL_USER_EMAIL };
+    const { telegram_chat_id: chat, ...rest } = u;
+    return { ...rest, telegram_linked: Boolean(chat), created_at: isoTime(u.created_at), is_admin: isAdminUser(u), local: u.email === LOCAL_USER_EMAIL };
   }
 
   app.get('/api/admin/users', requireAdmin, async (req, res) => {
     const today = isDate(req.query.today) ? req.query.today : todayLocal();
     const [users, totals, active] = await Promise.all([
       db.all(`
-        SELECT u.id, u.member_no, u.name, u.email, u.phone, u.created_at,
+        SELECT u.id, u.member_no, u.name, u.email, u.phone, u.created_at, u.banned_at, u.ban_reason,
+          CASE WHEN u.telegram_chat_id IS NULL THEN 0 ELSE 1 END AS telegram_linked,
           p.gender, p.birth_date, p.height_cm, p.goal, p.target_weight_kg,
           (SELECT SUM(a.seconds) FROM activity a WHERE a.user_id = u.id) AS active_seconds,
           (SELECT MAX(a.last_ping) FROM activity a WHERE a.user_id = u.id) AS last_ping,
@@ -1062,7 +1081,7 @@ export function createApp({ app = express(), db: dbSource, ai, loginRequired = t
   app.delete('/api/admin/demo-users', requireAdmin, async (req, res) => {
     const demo = await db.all('SELECT id FROM users WHERE email LIKE ?', `%@${DEMO_DOMAIN}`);
     for (const { id } of demo) {
-      await db.batch([...userCleanupStatements(id), ...trackingCleanupStatements(id), ...periodCleanupStatements(id), ...['entries', 'meal_photos', 'custom_foods', 'saved_menus', 'logins', 'activity', 'body_metrics', 'profiles', 'sessions']
+      await db.batch([...userCleanupStatements(id), ...trackingCleanupStatements(id), ...periodCleanupStatements(id), ...communityCleanupStatements(id), ...telegramCleanupStatements(id), ...['entries', 'meal_photos', 'custom_foods', 'saved_menus', 'logins', 'activity', 'body_metrics', 'profiles', 'sessions']
         .map((t) => [`DELETE FROM ${t} WHERE user_id = ?`, id])
         .concat([['DELETE FROM users WHERE id = ?', id]])]);
     }

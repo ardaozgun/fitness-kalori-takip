@@ -487,7 +487,7 @@ export function registerFitnessSocialRoutes(app, h) {
       FROM friendships f
       JOIN users u ON u.id = CASE WHEN f.requester_id = ? THEN f.addressee_id ELSE f.requester_id END
       LEFT JOIN profiles p ON p.user_id = u.id
-      WHERE f.requester_id = ? OR f.addressee_id = ?
+      WHERE (f.requester_id = ? OR f.addressee_id = ?) AND u.banned_at IS NULL
       ORDER BY u.name`, userId, userId, userId);
   }
   async function friendship(userId, otherId) {
@@ -569,10 +569,11 @@ export function registerFitnessSocialRoutes(app, h) {
     const me = req.user.id;
     const q = String(req.body?.query ?? '').trim().toLowerCase();
     let target;
-    if (/^#?\d{1,7}$/.test(q)) target = await db().get('SELECT id, name, member_no, email FROM users WHERE member_no = ?', Number(q.replace('#', '')));
-    else if (EMAIL_RE.test(q)) target = await db().get('SELECT id, name, member_no, email FROM users WHERE email = ?', q);
+    if (req.body?.user_id != null) target = await db().get('SELECT id, name, member_no, email, banned_at FROM users WHERE id = ?', Number(req.body.user_id) || 0);
+    else if (/^#?\d{1,7}$/.test(q)) target = await db().get('SELECT id, name, member_no, email, banned_at FROM users WHERE member_no = ?', Number(q.replace('#', '')));
+    else if (EMAIL_RE.test(q)) target = await db().get('SELECT id, name, member_no, email, banned_at FROM users WHERE email = ?', q);
     else throw bad('Arkadaşının üye numarasını (ör. #003) ya da e-postasını yaz.');
-    if (!target || target.email === LOCAL_USER_EMAIL) throw new HttpError(404, 'Bu numara ya da e-postayla bir üye bulunamadı.');
+    if (!target || target.email === LOCAL_USER_EMAIL || target.banned_at) throw new HttpError(404, 'Bu numara ya da e-postayla bir üye bulunamadı.');
     if (target.id === me) throw bad('Kendini arkadaş olarak ekleyemezsin 🙂');
     const existing = await friendship(me, target.id);
     const person = { id: target.id, name: target.name, member_no: target.member_no };
