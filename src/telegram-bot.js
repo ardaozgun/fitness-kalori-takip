@@ -27,15 +27,17 @@ const BTN_WEIGHT = '⚖️ Kilo';
 const BTN_FOOD = '🍽️ Yemek ekle';
 const BTN_MENUS = '⭐ Menülerim';
 const BTN_HELP = '❓ Yardım';
+const BTN_CALORIES = '🔥 Bugünkü kalorim';
 const OLD_BTN_STEPS = '👣 Adım gir';
 const KEYBOARD = {
-  keyboard: [[{ text: BTN_PROGRAM }], [{ text: BTN_STEPS }, { text: BTN_WEIGHT }], [{ text: BTN_FOOD }, { text: BTN_MENUS }], [{ text: BTN_HELP }]],
+  keyboard: [[{ text: BTN_PROGRAM }], [{ text: BTN_CALORIES }, { text: BTN_FOOD }], [{ text: BTN_MENUS }, { text: BTN_WEIGHT }], [{ text: BTN_STEPS }, { text: BTN_HELP }]],
   resize_keyboard: true,
   is_persistent: true,
 };
 
 export const BOT_COMMANDS = [
   { command: 'program', description: 'Bugünkü antrenmanım — dokun, kaydedeyim' },
+  { command: 'kalori', description: 'Bugün aldığım kalori ve öğünlerim' },
   { command: 'yemek', description: 'Yemek ekle (ör. /yemek 50 gr yulaf, 1 muz)' },
   { command: 'menuler', description: 'Kayıtlı menülerimden ekle' },
   { command: 'kilo', description: 'Bugünkü kilomu yaz (ör. /kilo 82,4)' },
@@ -49,6 +51,7 @@ const HELP = [
   'FitTakip botu 🤖',
   '',
   `${BTN_PROGRAM} (/program) — bugünkü antrenmanın. Programındaki günler (ör. İtiş, Çekiş, Bacak) düğme olarak gelir; yaptığına dokun, bugüne kaydedeyim.`,
+  `${BTN_CALORIES} (/kalori) — bugün aldığın kalori, kalan, makrolar ve öğün öğün yediklerin.`,
   `${BTN_FOOD} (/yemek) — "50 gr yulaf, 1 muz" yaz, öğünü seç.`,
   `${BTN_MENUS} (/menuler) — kayıtlı menülerinden tek dokunuşla ekle.`,
   `${BTN_WEIGHT} (/kilo 82,4) — bugünkü kilon.`,
@@ -273,6 +276,45 @@ export function registerTelegramRoutes(app, h) {
     return `Bugün: ${n0(day.totals.kcal)} / ${n0(day.targets.calorie_goal)} kcal`;
   }
 
+  /* ── Alınan kalori ──────────────────────────────────────────────── */
+  const MEAL_ICON = { breakfast: '🌅', lunch: '☀️', dinner: '🌙', snack: '🍪' };
+  const bar = (v, max) => {
+    const filled = max > 0 ? Math.max(0, Math.min(10, Math.round((v / max) * 10))) : 0;
+    return `${'▓'.repeat(filled)}${'░'.repeat(10 - filled)}`;
+  };
+  /** Bir günün kalori özeti + önceki/sonraki gün düğmeleri */
+  async function calorieMessage(user, date) {
+    const today = todayTz();
+    const [day, periods] = await Promise.all([h.dayPayload(user.id, date), h.listPeriods(user.id, today)]);
+    const t = day.totals;
+    const goal = day.targets.calorie_goal;
+    const left = goal - t.kcal;
+    const title = date === today ? `🔥 Bugün (${trDate(date)}) aldığın kalori` : `🔥 ${trDate(date)} günü aldığın kalori`;
+    const lines = [title, ''];
+    if (!day.entries.length) {
+      lines.push(date === today ? 'Bugün henüz bir şey eklemedin.' : 'Bu gün için kayıt yok.');
+      lines.push(`Hedefin: ${n0(goal)} kcal`);
+    } else {
+      lines.push(`${n0(t.kcal)} / ${n0(goal)} kcal · ${left >= 0 ? `${n0(left)} kcal kaldı` : `hedefin ${n0(-left)} kcal üstünde`}`);
+      lines.push(`${bar(t.kcal, goal)} %${goal ? Math.round((t.kcal / goal) * 100) : 0}`);
+      lines.push(`Protein ${n0(t.protein_g)}/${n0(day.targets.protein_g)} g · Karb. ${n0(t.carbs_g)}/${n0(day.targets.carbs_g)} g · Yağ ${n0(t.fat_g)}/${n0(day.targets.fat_g)} g`);
+      for (const meal of ['breakfast', 'lunch', 'dinner', 'snack']) {
+        const list = day.entries.filter((e) => e.meal === meal);
+        if (!list.length) continue;
+        lines.push('', `${MEAL_ICON[meal]} ${MEAL_LABEL[meal]} — ${n0(list.reduce((x, e) => x + e.kcal, 0))} kcal`);
+        for (const e of list.slice(0, 8)) {
+          const amount = e.portion_label && !/^\d+([.,]\d+)? g$/.test(e.portion_label) ? e.portion_label : `${n0(e.grams)} g`;
+          lines.push(`• ${cut(e.name, 34)} ${amount} · ${n0(e.kcal)} kcal`);
+        }
+        if (list.length > 8) lines.push(`• +${list.length - 8} kalem daha`);
+      }
+    }
+    if (date === today && !periods.active) lines.push('', '🔒 Kalori dönemin kapalı; yemek eklemek için /yemek ile dönem başlatabilirsin.');
+    const nav = [{ text: '◀ Önceki gün', callback_data: `k:${addDays(date, -1)}` }];
+    if (date < today) nav.push({ text: date === addDays(today, -1) ? 'Bugün ▶' : 'Sonraki gün ▶', callback_data: `k:${addDays(date, 1)}` });
+    return { text: lines.join('\n'), markup: inline([nav]) };
+  }
+
   /* ── Antrenman programı ─────────────────────────────────────────── */
   async function programMessage(user) {
     const today = todayTz();
@@ -378,6 +420,14 @@ export function registerTelegramRoutes(app, h) {
       await db().run('UPDATE users SET telegram_steps_reminder = 1 WHERE id = ?', user.id);
       return send(chatId, 'Gece adım sorusu açık 👍 Her gece 23:59\'da soracağım.');
     }
+    // alınan kalori
+    const calCmd = cmd(/^\/kalori\b\s*(.*)$/i);
+    if (calCmd || text === BTN_CALORIES) {
+      const arg = (calCmd?.[1] || '').trim().toLocaleLowerCase('tr');
+      const date = /^d[uü]n$/.test(arg) ? addDays(todayTz(), -1) : todayTz();
+      const m = await calorieMessage(user, date);
+      return send(chatId, m.text, { reply_markup: m.markup });
+    }
     // adım
     const stepCmd = cmd(/^\/ad[iı]m\b\s*(.*)$/i);
     if (stepCmd || text === BTN_STEPS || text === OLD_BTN_STEPS) {
@@ -473,6 +523,12 @@ export function registerTelegramRoutes(app, h) {
       if (data === 'x') {
         await answer();
         await edit(chatId, messageId, 'İptal edildi.');
+      } else if ((m = /^k:(\d{4}-\d{2}-\d{2})$/.exec(data))) {
+        const today = todayTz();
+        const date = m[1] > today ? today : m[1] < addDays(today, -365) ? addDays(today, -365) : m[1];
+        await answer();
+        const cm = await calorieMessage(user, date);
+        await edit(chatId, messageId, cm.text, cm.markup);
       } else if ((m = /^(w|wf):(\d+):(\d+)$/.exec(data))) {
         await answer('Kaydediliyor…');
         await logWorkout(user, chatId, messageId, Number(m[2]), Number(m[3]), m[1] === 'wf');

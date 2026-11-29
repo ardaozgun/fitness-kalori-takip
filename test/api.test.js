@@ -1432,7 +1432,10 @@ test('Telegram: kilo, yemek (dönem başlatma ve öğün seçimi), menülerim ve
     const token = /start=([A-Za-z0-9_-]+)/.exec((await api('/telegram/link', { method: 'POST' })).data.url)[1];
     await hook(`/start ${token}`);
     const kb = lastSend().reply_markup.keyboard.flat().map((b) => b.text);
-    assert.deepEqual(kb, ['📋 Bugünkü programım', '👣 Adım', '⚖️ Kilo', '🍽️ Yemek ekle', '⭐ Menülerim', '❓ Yardım']);
+    assert.deepEqual(kb, ['📋 Bugünkü programım', '🔥 Bugünkü kalorim', '🍽️ Yemek ekle', '⭐ Menülerim', '⚖️ Kilo', '👣 Adım', '❓ Yardım']);
+    await hook('🔥 Bugünkü kalorim');
+    assert.match(lastSend().text, /Bugün henüz bir şey eklemedin/);
+    assert.match(lastSend().text, /Kalori dönemin kapalı/);
 
     // kilo
     await hook('/kilo 82,4');
@@ -1499,6 +1502,28 @@ test('Telegram: kilo, yemek (dönem başlatma ve öğün seçimi), menülerim ve
     assert.equal(dinner.food_key, `m${menu.id}`);
     assert.equal(dinner.portion_label, '1 porsiyon');
 
+    // alınan kalori: toplam, kalan, makrolar, öğün öğün
+    await hook('/kalori');
+    const km = lastSend();
+    assert.match(km.text, /Bugün \(10 Şubat\) aldığın kalori/);
+    assert.match(km.text, /\d+ \/ \d[\d.]* kcal · [\d.]+ kcal kaldı/);
+    assert.match(km.text, /▓/);
+    assert.match(km.text, /Protein \d+\/\d+ g/);
+    assert.match(km.text, /🌅 Sabah — \d+ kcal\n• Yumurta/);
+    assert.match(km.text, /☀️ Öğlen — \d+ kcal/);
+    assert.match(km.text, /🌙 Akşam — \d+ kcal\n• Yulaflı kahvaltı 1 porsiyon/);
+    assert.doesNotMatch(km.text, /dönemin kapalı/);
+    const navBtns = buttons(km);
+    assert.deepEqual(navBtns.map((b) => b.callback_data), ['k:2027-02-09']);
+    await tap('k:2027-02-09');
+    assert.match(lastEdit().text, /9 Şubat günü aldığın kalori\n\nBu gün için kayıt yok/);
+    assert.deepEqual(buttons(lastEdit()).map((b) => b.callback_data), ['k:2027-02-08', 'k:2027-02-10']);
+    assert.equal(buttons(lastEdit())[1].text, 'Bugün ▶');
+    await hook('/kalori dün');
+    assert.match(lastSend().text, /9 Şubat günü/);
+    await tap('k:2099-01-01'); // ileri tarih bugüne çekilir
+    assert.match(lastEdit().text, /Bugün \(10 Şubat\)/);
+
     // antrenman düğmeleri
     const ppl = (await api('/workouts/programs', { method: 'POST', body: { template: 'ppl' } })).data.program;
     await api('/workouts/schedule?today=2027-02-10', { method: 'PUT', body: { days: [{ weekday: 2, program_id: ppl.id, day_index: 1 }] } }); // Çarşamba = Çekiş
@@ -1530,7 +1555,7 @@ test('Telegram: kilo, yemek (dönem başlatma ve öğün seçimi), menülerim ve
     const wh = sent.filter((m) => m.method === 'setWebhook').at(-1);
     assert.ok(wh.allowed_updates.includes('callback_query'));
     const cmds = sent.filter((m) => m.method === 'setMyCommands').at(-1).commands.map((c) => c.command);
-    assert.deepEqual(cmds, ['program', 'yemek', 'menuler', 'kilo', 'adim', 'yardim', 'durdur', 'baslat']);
+    assert.deepEqual(cmds, ['program', 'kalori', 'yemek', 'menuler', 'kilo', 'adim', 'yardim', 'durdur', 'baslat']);
     void now;
   } finally {
     s.close();

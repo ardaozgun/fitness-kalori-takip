@@ -8,6 +8,7 @@ const FEATURES = [
   ['dumbbell', 'Bugünkü programım', 'Günün antrenmanı; programındaki günler (İtiş, Çekiş, Bacak…) düğme olarak gelir, dokununca kaydedilir.'],
   ['footprints', 'Gece adım sorusu', 'Her gece 23:59\'da "bugün kaç adım attın?" diye sorar; sabah cevap versen de o güne yazar.'],
   ['utensils', 'Yemek ve menüler', '"50 gr yulaf, 1 muz" yaz ya da kayıtlı menüne dokun; öğünü seç, eklensin.'],
+  ['flame', 'Bugünkü kalorim', 'O gün aldığın kalori, kalan, makrolar ve öğün öğün yediklerin.'],
   ['scale', 'Günlük kilo', '/kilo 82,4 ya da ⚖️ Kilo düğmesi.'],
 ];
 
