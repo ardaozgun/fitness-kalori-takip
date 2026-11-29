@@ -39,8 +39,12 @@ Antrenman, kalori, makro, kilo ve vücut yağ oranı takip uygulaması. Arkadaş
 - **Telegram botu** (kurulumu aşağıda):
   - Profil → **Telegram'ı bağla** ile hesap tek dokunuşla bağlanır.
   - Bot her gece **23:59'da** (Türkiye saati) "Bugün kaç adım attın?" diye sorar. Sadece sayıyı yazmak yeterlidir (8500, 8.500…). Cevap ertesi sabah yazılsa bile **sorunun sorulduğu güne** kaydedilir: 1 Ocak 23:59'da sorulan soruya 2 Ocak sabahı cevap verilirse 1 Ocak'a yazılır.
-  - **📋 Bugünkü programım:** haftalık plandaki günün antrenmanını ve hareketlerini gösterir (PPL'de Bacak, Üst/Alt'ta Alt gibi).
-  - `/adim 8500` bugüne yazar. `/durdur` ve `/baslat` gece sorusunu kapatıp açar.
+  - **📋 Bugünkü programım (/program):** haftalık plandaki günün antrenmanını ve hareketlerini gösterir (PPL'de Bacak, Üst/Alt'ta Alt gibi). Altında programdaki günlerin düğmeleri (İtiş, Çekiş, Bacak…) vardır; dokunulan antrenman bugüne kaydedilir. Setler geçen seferki kilo ve tekrarlarla dolar; aynı gün ikinci kayıt için onay sorulur.
+  - **🍽️ Yemek ekle (/yemek):** "50 gr yulaf, 1 muz" gibi yazılır. Bot anladığını kalorisiyle gösterir; öğün düğmesine (Sabah/Öğlen/Akşam/Diğer) basınca eklenir. Kalori dönemi kapalıysa bot dönem başlatma düğmeleri gösterir.
+  - **⭐ Menülerim (/menuler):** kayıtlı menüler düğme olarak gelir; menüyü ve öğünü seçince eklenir.
+  - **⚖️ Kilo (/kilo 82,4):** günün kilosunu kaydeder ve önceki ölçümle farkı söyler.
+  - **👣 Adım (/adim 8500):** bugüne yazar. `/durdur` ve `/baslat` gece sorusunu kapatıp açar.
+  - Komutlar Telegram'da "/" menüsünde görünür. Yeni özelliklerden sonra Yönetim'de **"Webhook'u kur"a** bir kez basmak gerekir; komut menüsü ve düğmeler böylece güncellenir.
   - Yönetici duyuruları Telegram'a da gönderebilir.
 - **Tüm üyeler ve çevrimiçi sayısı:** Arkadaşlar sayfasında anlık çevrimiçi üye sayısı (son 3 dakikada uygulamayı açık tutanlar) ve tüm üyelerin listesi görünür. Listede **+** ile arkadaşlık isteği gönderilir; gelen isteği oradan kabul etmek de mümkündür.
 - **Arkadaşlar:**

@@ -428,7 +428,7 @@ function telegramAdminCard(ctx, info) {
         h('li', {}, 'Bu sayfaya dönüp "Webhook\'u kur"a bas.')));
   }
   const wh = info.webhook || {};
-  const ok = Boolean(wh.url);
+  const ok = Boolean(wh.url) && !wh.needs_refresh;
   const setup = async () => {
     try {
       const res = await api('/admin/telegram/setup', { method: 'POST' });
@@ -453,8 +453,10 @@ function telegramAdminCard(ctx, info) {
       h('div', { class: 'row' },
         h('button', { class: `btn btn-sm${ok ? '' : ' btn-primary'}`, type: 'button', onclick: setup }, icon('refresh-cw'), ok ? 'Webhook\'u yenile' : 'Webhook\'u kur'),
         h('button', { class: 'btn btn-sm', type: 'button', onclick: test, title: 'Gece sorusunu şimdi kendi Telegram\'ına gönder' }, icon('footprints'), 'Bana şimdi sor'))),
+    wh.needs_refresh ? h('div', { class: 'alert warn', style: { marginBottom: '12px' } }, h('span', { class: 'ico' }, icon('alert')),
+      h('div', {}, h('b', {}, 'Yeni bot özellikleri için "Webhook\'u kur"a bir kez bas. '), 'Programdaki gün düğmeleri, yemek ve menü düğmeleri ancak böyle çalışır; komut menüsü (/) de güncellenir.')) : null,
     h('div', { class: 'stat-tiles' },
-      textStat('Webhook', ok ? 'Kurulu ✓' : 'Kurulmadı'),
+      textStat('Webhook', wh.needs_refresh ? 'Yenilenmeli' : ok ? 'Kurulu ✓' : 'Kurulmadı'),
       textStat('Gece sorusu (23:59)', info.cron_ready ? 'Hazır ✓' : 'CRON_SECRET eksik'),
       wh.last_error ? textStat('Son hata', wh.last_error) : null),
     h('p', { class: 'tiny muted', style: { marginTop: '10px' } }, 'Not: Vercel\'in ücretsiz planında zamanlanmış görev belirtilen saatte değil, o saat içinde (23:00–23:59 arası) çalışabilir.'));

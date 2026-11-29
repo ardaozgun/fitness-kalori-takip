@@ -773,16 +773,11 @@ export function createApp({ app = express(), db: dbSource, ai, loginRequired = t
     res.json(await dayPayload(req.user.id, date));
   });
 
-  app.post('/api/entries', async (req, res) => {
-    const b = req.body || {};
-    if (!isDate(b.date)) throw bad('Tarih geçersiz.');
-    if (!MEALS.includes(b.meal)) throw bad('Öğün seçin.');
-    if (!Array.isArray(b.items) || !b.items.length) throw bad('Eklenecek yiyecek yok.');
-    if (b.items.length > 40) throw bad('Tek seferde en fazla 40 kalem eklenebilir.');
-
-    const prepared = await Promise.all(b.items.map(async (it, i) => {
+  /** Eklenecek kalemleri doğrular ve besin değerlerini sunucuda hesaplar (uygulama ve Telegram botu ortak) */
+  function prepareEntryItems(userId, items) {
+    return Promise.all(items.map(async (it, i) => {
       const grams = reqNum(it?.grams, `${i + 1}. kalemin gramı`, 0.1, 5000);
-      const food = await findFood(req.user.id, it?.food_key);
+      const food = await findFood(userId, it?.food_key);
       let name;
       let per100;
       if (food) {
@@ -799,6 +794,23 @@ export function createApp({ app = express(), db: dbSource, ai, loginRequired = t
       const label = typeof it?.portion_label === 'string' ? it.portion_label.slice(0, 40) : null;
       return { food_key: food ? food.key : null, name, grams, label, source, ...scaleNutrients(per100, grams) };
     }));
+  }
+  /** Hazırlanan kalemleri bir güne/öğüne yazar (fotoğrafsız) */
+  async function insertEntries(userId, date, meal, prepared) {
+    await db.batch(prepared.map((p) => [`
+      INSERT INTO entries (user_id, date, meal, food_key, name, grams, portion_label, kcal, protein_g, carbs_g, fat_g, fiber_g, source, photo_id)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL)`,
+    userId, date, meal, p.food_key, p.name, p.grams, p.label, p.kcal, p.protein_g, p.carbs_g, p.fat_g, p.fiber_g, p.source]));
+  }
+
+  app.post('/api/entries', async (req, res) => {
+    const b = req.body || {};
+    if (!isDate(b.date)) throw bad('Tarih geçersiz.');
+    if (!MEALS.includes(b.meal)) throw bad('Öğün seçin.');
+    if (!Array.isArray(b.items) || !b.items.length) throw bad('Eklenecek yiyecek yok.');
+    if (b.items.length > 40) throw bad('Tek seferde en fazla 40 kalem eklenebilir.');
+
+    const prepared = await prepareEntryItems(req.user.id, b.items);
 
     const hasPhoto = Boolean(b.photo);
     if (hasPhoto && (String(b.photo).length > 400_000 || !IMAGE_DATA_URL_RE.test(String(b.photo)))) {
@@ -936,6 +948,9 @@ export function createApp({ app = express(), db: dbSource, ai, loginRequired = t
   // ── Telegram botu, tüm üyeler, duyurular, ban ─────────────────────
   const tg = registerTelegramRoutes(app, {
     getDb: () => db, HttpError, bad, clock, telegram, requireAdmin, scheduleFor: social.scheduleFor, ...telegramConfig,
+    // bot da uygulamayla aynı kayıt fonksiyonlarını kullanır
+    foodsFor, parseMealText, prepareEntryItems, insertEntries, loadUserFoods, dayPayload,
+    logProgramDay: social.logProgramDay, listPeriods: periods.listFor, startPeriod: periods.startPeriod,
   });
   registerCommunityRoutes(app, {
     getDb: () => db, HttpError, bad, str, isoTime, clock, requireAdmin, isAdminUser, LOCAL_USER_EMAIL, broadcastTelegram: tg.broadcast,

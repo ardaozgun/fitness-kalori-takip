@@ -2,34 +2,59 @@
  * Telegram botu:
  *  - Profil'den hesap bağlama (t.me/<bot>?start=<tek kullanımlık kod>)
  *  - Her gece (Vercel Cron, 23:59 Türkiye saati) "Bugün kaç adım attın?" sorusu.
- *    Cevap ne zaman yazılırsa yazılsın, sorunun sorulduğu güne kaydedilir
- *    (ör. 1 Ocak 23:59'da sorulan soruya 2 Ocak sabahı cevap verilse de 1 Ocak'a yazılır).
- *  - "Bugünkü programım": haftalık plandaki günün antrenmanı
- *  - /adim 8500: bugünün adımı
+ *    Cevap ne zaman yazılırsa yazılsın, sorunun sorulduğu güne kaydedilir.
+ *  - 📋 Bugünkü programım: günün antrenmanı + programdaki günlerin düğmeleri (dokununca bugüne kaydedilir)
+ *  - ⚖️ Kilo, 🍽️ Yemek ekle, ⭐ Menülerim, 👣 Adım
  */
 import crypto from 'node:crypto';
 import { addDays } from './analytics.js';
 
 const sha256 = (v) => crypto.createHash('sha256').update(v).digest('hex');
 const LINK_TTL_MS = 15 * 60_000;
+const ASK_TTL_MS = 2 * 60 * 60_000; // kilo/yemek sorusunun cevabı 2 saat beklenir
+const PENDING_TTL_MS = 24 * 60 * 60_000; // yemek önizlemesi düğmeleri 24 saat geçerli
 const MONTHS = ['Ocak', 'Şubat', 'Mart', 'Nisan', 'Mayıs', 'Haziran', 'Temmuz', 'Ağustos', 'Eylül', 'Ekim', 'Kasım', 'Aralık'];
 const WEEKDAYS = ['Pazartesi', 'Salı', 'Çarşamba', 'Perşembe', 'Cuma', 'Cumartesi', 'Pazar'];
+const MEAL_LABEL = { breakfast: 'Sabah', lunch: 'Öğlen', dinner: 'Akşam', snack: 'Diğer' };
 const trDate = (d) => `${Number(d.slice(8, 10))} ${MONTHS[Number(d.slice(5, 7)) - 1]}`;
 const n0 = (v) => Math.round(v).toLocaleString('tr-TR');
+const n1 = (v) => (Math.round(v * 10) / 10).toLocaleString('tr-TR');
+const cut = (s, n) => (String(s).length > n ? `${String(s).slice(0, n - 1)}…` : String(s));
 
 const BTN_PROGRAM = '📋 Bugünkü programım';
-const BTN_STEPS = '👣 Adım gir';
+const BTN_STEPS = '👣 Adım';
+const BTN_WEIGHT = '⚖️ Kilo';
+const BTN_FOOD = '🍽️ Yemek ekle';
+const BTN_MENUS = '⭐ Menülerim';
 const BTN_HELP = '❓ Yardım';
-const KEYBOARD = { keyboard: [[{ text: BTN_PROGRAM }, { text: BTN_STEPS }], [{ text: BTN_HELP }]], resize_keyboard: true, is_persistent: true };
+const OLD_BTN_STEPS = '👣 Adım gir';
+const KEYBOARD = {
+  keyboard: [[{ text: BTN_PROGRAM }], [{ text: BTN_STEPS }, { text: BTN_WEIGHT }], [{ text: BTN_FOOD }, { text: BTN_MENUS }], [{ text: BTN_HELP }]],
+  resize_keyboard: true,
+  is_persistent: true,
+};
+
+export const BOT_COMMANDS = [
+  { command: 'program', description: 'Bugünkü antrenmanım — dokun, kaydedeyim' },
+  { command: 'yemek', description: 'Yemek ekle (ör. /yemek 50 gr yulaf, 1 muz)' },
+  { command: 'menuler', description: 'Kayıtlı menülerimden ekle' },
+  { command: 'kilo', description: 'Bugünkü kilomu yaz (ör. /kilo 82,4)' },
+  { command: 'adim', description: 'Bugünkü adımımı yaz (ör. /adim 8500)' },
+  { command: 'yardim', description: 'Yardım' },
+  { command: 'durdur', description: 'Gece adım sorusunu kapat' },
+  { command: 'baslat', description: 'Gece adım sorusunu aç' },
+];
 
 const HELP = [
   'FitTakip botu 🤖',
   '',
-  `${BTN_PROGRAM} — bugün hangi antrenmanı yapacağını gösterir (haftalık planından).`,
-  `${BTN_STEPS} — bugünün adım sayısını sorar.`,
-  '/adim 8500 — bugüne 8.500 adım yazar.',
+  `${BTN_PROGRAM} (/program) — bugünkü antrenmanın. Programındaki günler (ör. İtiş, Çekiş, Bacak) düğme olarak gelir; yaptığına dokun, bugüne kaydedeyim.`,
+  `${BTN_FOOD} (/yemek) — "50 gr yulaf, 1 muz" yaz, öğünü seç.`,
+  `${BTN_MENUS} (/menuler) — kayıtlı menülerinden tek dokunuşla ekle.`,
+  `${BTN_WEIGHT} (/kilo 82,4) — bugünkü kilon.`,
+  `${BTN_STEPS} (/adim 8500) — bugünkü adımın.`,
   '',
-  'Her gece 23:59\'da günün adımını soracağım. Sadece sayıyı yazman yeterli (ör. 8500). Sabah yazsan da sorduğum güne kaydedilir.',
+  'Her gece 23:59\'da günün adımını soracağım. Sadece sayıyı yaz; sabah yazsan da sorduğum güne kaydedilir.',
   '/durdur — gece sorusunu kapatır, /baslat — yeniden açar.',
 ].join('\n');
 
@@ -39,6 +64,13 @@ export function parseStepCount(text) {
   if (!m) return null;
   return Number(m[1].replace(/[.,\s]/g, ''));
 }
+/** "82,4", "82.4 kg", "82 kilo" → 82.4 */
+export function parseWeight(text) {
+  const m = /^\s*(\d{2,3}(?:[.,]\d{1,2})?)\s*(?:kg|kilo)?\s*$/i.exec(String(text || ''));
+  if (!m) return null;
+  const v = Number(m[1].replace(',', '.'));
+  return v >= 20 && v <= 400 ? v : null;
+}
 
 export function registerTelegramRoutes(app, h) {
   const { getDb, HttpError, bad, clock, telegram, requireAdmin, scheduleFor, timeZone = 'Europe/Istanbul' } = h;
@@ -46,8 +78,13 @@ export function registerTelegramRoutes(app, h) {
   const webhookSecret = h.webhookSecret || (telegram.enabled && h.token ? sha256(`webhook:${h.token}`).slice(0, 48) : null);
   const cronSecret = h.cronSecret || null;
 
-  /** Türkiye saatine göre bugünün tarihi (sunucu UTC'de çalışsa bile) */
+  /** Türkiye saatine göre bugünün tarihi ve saati (sunucu UTC'de çalışsa bile) */
   const todayTz = () => new Intl.DateTimeFormat('en-CA', { timeZone, year: 'numeric', month: '2-digit', day: '2-digit' }).format(new Date(clock()));
+  const hourTz = () => Number(new Intl.DateTimeFormat('en-GB', { timeZone, hour: '2-digit', hour12: false }).format(new Date(clock())));
+  const mealForNow = () => {
+    const hr = hourTz();
+    return hr < 11 ? 'breakfast' : hr < 16 ? 'lunch' : hr < 21 ? 'dinner' : 'snack';
+  };
 
   let botNamePromise = null;
   const botUsername = () => {
@@ -57,6 +94,13 @@ export function registerTelegramRoutes(app, h) {
     return botNamePromise;
   };
   const send = (chatId, text, extra = {}) => telegram.call('sendMessage', { chat_id: chatId, text, reply_markup: KEYBOARD, ...extra });
+  const edit = (chatId, messageId, text, markup) => telegram.call('editMessageText', { chat_id: chatId, message_id: messageId, text, ...(markup ? { reply_markup: markup } : {}) });
+  const inline = (rows) => ({ inline_keyboard: rows });
+  const mealButtons = (prefix, suggested) => inline([
+    ['breakfast', 'lunch'].map((m) => ({ text: `${m === suggested ? '✓ ' : ''}${MEAL_LABEL[m]}`, callback_data: `${prefix}:${m}` })),
+    ['dinner', 'snack'].map((m) => ({ text: `${m === suggested ? '✓ ' : ''}${MEAL_LABEL[m]}`, callback_data: `${prefix}:${m}` })),
+    [{ text: 'İptal', callback_data: 'x' }],
+  ]);
 
   /* ── Uygulama tarafı: bağla / durum / ayarlar ──────────────────── */
   app.get('/api/telegram/status', async (req, res) => {
@@ -95,7 +139,69 @@ export function registerTelegramRoutes(app, h) {
     res.json({ steps_reminder: req.body.steps_reminder });
   });
 
-  /* ── Adım kaydı ve sorular ─────────────────────────────────────── */
+  /* ── Sorular (adım / kilo / yemek) ─────────────────────────────── */
+  /** Soruyu kaydeder; aynı gün aynı soru varsa (force ile) yeniden açar. Prompt id ya da null döner. */
+  async function openPrompt(userId, kind, date, { force = false, expiresAt = null } = {}) {
+    const claimed = await db().get(
+      'INSERT INTO telegram_prompts (user_id, kind, date, expires_at) VALUES (?, ?, ?, ?) ON CONFLICT (user_id, kind, date) DO NOTHING RETURNING id',
+      userId, kind, date, expiresAt,
+    );
+    if (claimed?.id) return claimed.id;
+    if (!force) return null;
+    const row = await db().get('SELECT id FROM telegram_prompts WHERE user_id = ? AND kind = ? AND date = ?', userId, kind, date);
+    await db().run('UPDATE telegram_prompts SET answered_at = NULL, expires_at = ?, message_id = NULL WHERE id = ?', expiresAt, row.id);
+    return row.id;
+  }
+  async function sendPrompt(user, promptId, text, placeholder) {
+    try {
+      const msg = await send(user.telegram_chat_id, text, { reply_markup: { force_reply: true, input_field_placeholder: placeholder } });
+      await db().run('UPDATE telegram_prompts SET message_id = ? WHERE id = ?', msg?.message_id ?? null, promptId);
+      return 'sent';
+    } catch (err) {
+      await db().run('DELETE FROM telegram_prompts WHERE id = ?', promptId);
+      if (err.code === 403) await db().run('UPDATE users SET telegram_chat_id = NULL WHERE id = ?', user.id); // bot engellendi
+      return 'failed';
+    }
+  }
+
+  /** Günün adım sorusu (aynı gün için ikinci kez sormaz) */
+  async function askSteps(user, date, { force = false } = {}) {
+    const promptId = await openPrompt(user.id, 'steps', date, { force });
+    if (!promptId) return 'skipped';
+    const existing = await db().get('SELECT steps FROM steps WHERE user_id = ? AND date = ?', user.id, date);
+    const first = String(user.name || '').split(' ')[0];
+    const text = existing
+      ? `🌙 ${first}, ${trDate(date)} için ${n0(existing.steps)} adım girmişsin 👍\nDeğiştirmek istersen yeni sayıyı yaz.`
+      : `🌙 İyi geceler ${first}! ${trDate(date)} günü kaç adım attın?\n\nSadece sayıyı yaz (ör. 8500). Sabah yazsan da ${trDate(date)} gününe kaydedilir.`;
+    return sendPrompt(user, promptId, text, 'ör. 8500');
+  }
+  async function askWeight(user) {
+    const date = todayTz();
+    const promptId = await openPrompt(user.id, 'weight', date, { force: true, expiresAt: clock() + ASK_TTL_MS });
+    const prev = await db().get('SELECT date, weight_kg FROM body_metrics WHERE user_id = ? AND weight_kg IS NOT NULL ORDER BY date DESC LIMIT 1', user.id);
+    return sendPrompt(user, promptId, `⚖️ Bugünkü kilon kaç?${prev ? ` (son: ${n1(prev.weight_kg)} kg, ${trDate(prev.date)})` : ''}\nÖrn. 82,4`, 'ör. 82,4');
+  }
+  async function askFood(user) {
+    const promptId = await openPrompt(user.id, 'food', todayTz(), { force: true, expiresAt: clock() + ASK_TTL_MS });
+    return sendPrompt(user, promptId, '🍽️ Ne yedin? Miktarlarıyla yaz.\nÖrn. 2 yumurta, 2 dilim ekmek, 1 bardak çay', 'ör. 50 gr yulaf, 1 muz');
+  }
+
+  /** Cevabın hangi soruya ait olduğunu bulur: yanıtlanan mesaj → bekleyen en son soru → yok */
+  async function pendingPrompt(userId, replyToId) {
+    if (replyToId) {
+      const p = await db().get('SELECT id, kind, date FROM telegram_prompts WHERE user_id = ? AND message_id = ?', userId, replyToId);
+      if (p) return p;
+    }
+    return db().get(
+      `SELECT id, kind, date FROM telegram_prompts
+       WHERE user_id = ? AND answered_at IS NULL AND ((kind = 'steps' AND date >= ?) OR (kind <> 'steps' AND expires_at >= ?))
+       ORDER BY id DESC LIMIT 1`,
+      userId, addDays(todayTz(), -7), clock(),
+    );
+  }
+  const markAnswered = (id) => db().run('UPDATE telegram_prompts SET answered_at = CURRENT_TIMESTAMP WHERE id = ?', id);
+
+  /* ── Kayıtlar ───────────────────────────────────────────────────── */
   async function saveSteps(userId, date, steps) {
     if (steps === 0) await db().run('DELETE FROM steps WHERE user_id = ? AND date = ?', userId, date);
     else {
@@ -108,69 +214,119 @@ export function registerTelegramRoutes(app, h) {
     return `✅ ${trDate(date)}: ${n0(steps)} adım kaydedildi.\nHedefin ${n0(goal)} adım → %${pct}${steps >= goal ? ' 🎯 Hedefe ulaştın!' : ''}`;
   }
 
-  /** Bir günün adım sorusunu gönderir (aynı gün için ikinci kez sormaz) */
-  async function askSteps(user, date, { force = false } = {}) {
-    const claimed = await db().get(
-      'INSERT INTO telegram_prompts (user_id, kind, date) VALUES (?, ?, ?) ON CONFLICT (user_id, kind, date) DO NOTHING RETURNING id',
-      user.id, 'steps', date,
-    );
-    let promptId = claimed?.id;
-    if (!promptId) {
-      if (!force) return 'skipped';
-      promptId = (await db().get("SELECT id FROM telegram_prompts WHERE user_id = ? AND kind = 'steps' AND date = ?", user.id, date)).id;
-      await db().run('UPDATE telegram_prompts SET answered_at = NULL WHERE id = ?', promptId);
-    }
-    const existing = await db().get('SELECT steps FROM steps WHERE user_id = ? AND date = ?', user.id, date);
-    const first = String(user.name || '').split(' ')[0];
-    const text = existing
-      ? `🌙 ${first}, ${trDate(date)} için ${n0(existing.steps)} adım girmişsin 👍\nDeğiştirmek istersen yeni sayıyı yaz.`
-      : `🌙 İyi geceler ${first}! ${trDate(date)} günü kaç adım attın?\n\nSadece sayıyı yaz (ör. 8500). Sabah yazsan da ${trDate(date)} gününe kaydedilir.`;
-    try {
-      const msg = await send(user.telegram_chat_id, text, { reply_markup: { force_reply: true, input_field_placeholder: 'ör. 8500' } });
-      await db().run('UPDATE telegram_prompts SET message_id = ? WHERE id = ?', msg?.message_id ?? null, promptId);
-      return 'sent';
-    } catch (err) {
-      await db().run('DELETE FROM telegram_prompts WHERE id = ?', promptId);
-      // kullanıcı botu engellediyse bağlantıyı kaldır
-      if (err.code === 403) await db().run('UPDATE users SET telegram_chat_id = NULL WHERE id = ?', user.id);
-      return 'failed';
-    }
+  async function saveWeight(userId, date, kg) {
+    const prev = await db().get('SELECT date, weight_kg FROM body_metrics WHERE user_id = ? AND weight_kg IS NOT NULL AND date < ? ORDER BY date DESC LIMIT 1', userId, date);
+    await db().run(`
+      INSERT INTO body_metrics (user_id, date, weight_kg) VALUES (?, ?, ?)
+      ON CONFLICT (user_id, date) DO UPDATE SET weight_kg = excluded.weight_kg`, userId, date, kg);
+    const diff = prev ? Math.round((kg - prev.weight_kg) * 10) / 10 : null;
+    return `✅ ${trDate(date)}: ${n1(kg)} kg kaydedildi.${diff !== null ? `\nÖnceki ölçüme göre (${trDate(prev.date)}): ${diff > 0 ? '+' : diff < 0 ? '−' : '±'}${n1(Math.abs(diff))} kg` : ''}`;
   }
 
-  /** Cevabın hangi güne ait olduğunu bulur: yanıtlanan soru → bekleyen son soru (7 gün) → bugün */
-  async function promptFor(userId, replyToId) {
-    if (replyToId) {
-      const p = await db().get("SELECT id, date FROM telegram_prompts WHERE user_id = ? AND kind = 'steps' AND message_id = ?", userId, replyToId);
-      if (p) return p;
-    }
-    return db().get(
-      "SELECT id, date FROM telegram_prompts WHERE user_id = ? AND kind = 'steps' AND answered_at IS NULL AND date >= ? ORDER BY date DESC, id DESC LIMIT 1",
-      userId, addDays(todayTz(), -7),
-    );
+  /** Kalori takibi yalnızca "forma girme dönemi" açıkken yapılır */
+  async function activePeriod(user, chatId) {
+    const { active } = await h.listPeriods(user.id, todayTz());
+    if (active) return active;
+    await send(chatId, '🔒 Kalori takibin şu an kapalı.\nForma girme dönemi başlatınca buradan yemek ekleyebilirsin. Kaç hafta?', {
+      reply_markup: inline([[{ text: '1 hafta', callback_data: 'p:7' }, { text: '2 hafta', callback_data: 'p:14' }], [{ text: '4 hafta', callback_data: 'p:28' }, { text: '8 hafta', callback_data: 'p:56' }]]),
+    });
+    return null;
   }
 
-  async function programText(user) {
-    const today = todayTz();
-    const s = await scheduleFor(user.id, today);
-    if (!s.has_plan) return 'Haftalık planın yok 🤷\nUygulamada Antrenman → "Haftalık planın" bölümünden hangi gün hangi antrenmanı yapacağını seçebilirsin.';
-    const d = s.days.find((x) => x.date === today);
-    if (!d?.program_id) {
-      const next = s.next;
-      return `😴 Bugün (${WEEKDAYS[d.weekday]}) dinlenme günü.${next ? `\nSıradaki: ${WEEKDAYS[next.weekday]} · ${next.day_name} (${next.program_name})` : ''}`;
-    }
-    const row = await db().get('SELECT days_json FROM workout_programs WHERE id = ? AND user_id = ?', d.program_id, user.id);
-    const day = row ? JSON.parse(row.days_json)[d.day_index] : null;
-    const lines = (day?.exercises || []).map((e) => `• ${e.name} — ${e.warmup_sets ? `${e.warmup_sets} ısınma + ` : ''}${e.sets}×${e.reps}${e.weight_kg ? ` @ ${String(e.weight_kg).replace('.', ',')} kg` : ''}`);
-    return [
-      d.done ? '✅ Bugünkü antrenmanı tamamladın, eline sağlık!' : `📋 Bugün (${WEEKDAYS[d.weekday]})`,
-      `${d.day_name} — ${d.program_name}`,
-      '',
+  async function savePending(userId, payload) {
+    const row = await db().get('INSERT INTO telegram_pending (user_id, payload, expires_at) VALUES (?, ?, ?) RETURNING id', userId, JSON.stringify(payload), clock() + PENDING_TTL_MS);
+    await db().run('DELETE FROM telegram_pending WHERE expires_at < ?', clock());
+    return row.id;
+  }
+  async function loadPending(userId, id) {
+    const row = await db().get('SELECT payload, expires_at FROM telegram_pending WHERE id = ? AND user_id = ?', Number(id), userId);
+    if (!row || Number(row.expires_at) < clock()) return null;
+    return JSON.parse(row.payload);
+  }
+
+  /** Yazılan yemeği çözer, önizleme ve öğün düğmeleri gönderir. Eşleşme yoksa false döner. */
+  async function foodPreview(user, chatId, text) {
+    const foods = await h.foodsFor(user.id);
+    const parsed = h.parseMealText(String(text).slice(0, 500), foods);
+    const ok = parsed.items.filter((it) => it.food && it.score >= 0.62);
+    if (!ok.length) return false;
+    const missing = parsed.items.filter((it) => !ok.includes(it)).map((it) => it.input || it.query).filter(Boolean);
+    const lines = ok.map((it) => {
+      const kcal = (it.food.per100.kcal * it.grams) / 100;
+      return `• ${it.food.name} — ${it.portion_label && !/^\d+([.,]\d+)? g$/.test(it.portion_label) ? `${it.portion_label} (${n0(it.grams)} g)` : `${n0(it.grams)} g`} · ${n0(kcal)} kcal`;
+    });
+    const total = ok.reduce((t, it) => t + (it.food.per100.kcal * it.grams) / 100, 0);
+    const date = todayTz();
+    const pid = await savePending(user.id, { type: 'food', date, items: ok.map((it) => ({ food_key: it.food.key, grams: it.grams, portion_label: it.portion_label })) });
+    await send(chatId, [
+      '🍽️ Anladığım:',
       ...lines,
-      '',
-      d.done ? '' : 'Bitirince uygulamada Antrenman → Kaydet ile işaretlemeyi unutma 💪',
-    ].join('\n').trim();
+      `Toplam ≈ ${n0(total)} kcal`,
+      missing.length ? `\n⚠️ Bulamadıklarım: ${missing.join(', ')} (uygulamadan ekleyebilirsin)` : '',
+      '\nHangi öğüne ekleyeyim?',
+    ].filter((x) => x !== '').join('\n'), { reply_markup: mealButtons(`f:${pid}`, parsed.meal || mealForNow()) });
+    return true;
   }
 
+  async function dayLine(userId, date) {
+    const day = await h.dayPayload(userId, date);
+    return `Bugün: ${n0(day.totals.kcal)} / ${n0(day.targets.calorie_goal)} kcal`;
+  }
+
+  /* ── Antrenman programı ─────────────────────────────────────────── */
+  async function programMessage(user) {
+    const today = todayTz();
+    const [s, programs] = await Promise.all([
+      scheduleFor(user.id, today),
+      db().all('SELECT id, name, days_json FROM workout_programs WHERE user_id = ? ORDER BY updated_at DESC, id DESC', user.id),
+    ]);
+    if (!programs.length) {
+      return { text: 'Henüz antrenman programın yok 🤷\nUygulamada Antrenman → hazır programlardan birini ekle ya da kendi programını oluştur.' };
+    }
+    const d = s.days.find((x) => x.date === today);
+    const lines = [];
+    if (d?.program_id) {
+      const prog = programs.find((p) => p.id === d.program_id);
+      const day = prog ? JSON.parse(prog.days_json)[d.day_index] : null;
+      lines.push(d.done ? '✅ Bugünkü antrenmanı tamamladın, eline sağlık!' : `📋 Bugün (${WEEKDAYS[d.weekday]})`);
+      lines.push(`${d.day_name} — ${d.program_name}`, '');
+      for (const e of day?.exercises || []) {
+        lines.push(`• ${e.name} — ${e.warmup_sets ? `${e.warmup_sets} ısınma + ` : ''}${e.sets}×${e.reps}${e.weight_kg ? ` @ ${String(e.weight_kg).replace('.', ',')} kg` : ''}`);
+      }
+    } else if (s.has_plan) {
+      lines.push(`😴 Bugün (${WEEKDAYS[d.weekday]}) dinlenme günü.`);
+      if (s.next) lines.push(`Sıradaki: ${WEEKDAYS[s.next.weekday]} · ${s.next.day_name} (${s.next.program_name})`);
+    } else {
+      lines.push('Haftalık planın yok; hangi gün ne yapacağını uygulamada Antrenman → "Haftalık planın"dan seçebilirsin.');
+    }
+    lines.push('', '👇 Bugün yaptığın antrenmana dokun, kaydedeyim:');
+    // düğmeler: önce bugünün programı, sonra diğerleri (en fazla 3 program)
+    const ordered = [...programs].sort((a, b) => (b.id === d?.program_id) - (a.id === d?.program_id)).slice(0, 3);
+    const buttons = [];
+    for (const p of ordered) {
+      JSON.parse(p.days_json).forEach((day, i) => {
+        const star = p.id === d?.program_id && i === d?.day_index ? '⭐ ' : '';
+        buttons.push({ text: cut(`${star}${ordered.length > 1 ? `${cut(p.name, 14)}: ` : ''}${day.name}`, 40), callback_data: `w:${p.id}:${i}` });
+      });
+    }
+    const rows = [];
+    for (let i = 0; i < buttons.length; i += 2) rows.push(buttons.slice(i, i + 2));
+    return { text: lines.join('\n'), markup: inline(rows) };
+  }
+
+  async function logWorkout(user, chatId, messageId, pid, di, force) {
+    const today = todayTz();
+    const r = await h.logProgramDay(user.id, pid, di, today, { force });
+    if (r.duplicate) {
+      return edit(chatId, messageId, `Bugün zaten "${r.day_name}" kayıtlı. Yine de bir kayıt daha ekleyeyim mi?`,
+        inline([[{ text: 'Evet, ekle', callback_data: `wf:${pid}:${di}` }, { text: 'Vazgeç', callback_data: 'x' }]]));
+    }
+    const s = r.session;
+    const rec = r.records?.length ? `\n🏆 Yeni rekor: ${r.records.map((x) => `${x.name} ${n1(x.weight_kg)} kg × ${x.reps}`).join(', ')}` : '';
+    return edit(chatId, messageId, `✅ ${r.day_name} (${r.program_name}) ${trDate(today)} gününe kaydedildi 💪\n${s.exercise_count} hareket · ${s.set_count} set${s.volume_kg ? ` · ${n0(s.volume_kg)} kg` : ''}${rec}\n\nKilo ve tekrarları değiştirmek istersen uygulamada Antrenman → takvimden düzenleyebilirsin.`);
+  }
+
+  /* ── Hesap bağlama ──────────────────────────────────────────────── */
   async function link(chatId, from, token) {
     const row = await db().get('SELECT user_id, expires_at FROM telegram_links WHERE token_hash = ?', sha256(token));
     if (!row || Number(row.expires_at) < clock()) {
@@ -186,8 +342,10 @@ export function registerTelegramRoutes(app, h) {
     return send(chatId, `✅ Hesabın bağlandı: ${user.name} (#${String(user.member_no).padStart(3, '0')})\n\n${HELP}`);
   }
 
-  async function handleUpdate(update) {
-    const msg = update?.message || update?.edited_message;
+  const userByChat = (chatId) => db().get('SELECT id, name, member_no, banned_at, telegram_chat_id FROM users WHERE telegram_chat_id = ?', chatId);
+
+  /* ── Mesajlar ───────────────────────────────────────────────────── */
+  async function handleMessage(msg) {
     if (!msg?.chat?.id || msg.chat.type !== 'private') return;
     const chatId = String(msg.chat.id);
     const text = String(msg.text || '').trim();
@@ -197,7 +355,7 @@ export function registerTelegramRoutes(app, h) {
       await link(chatId, msg.from, start[1]);
       return;
     }
-    const user = await db().get('SELECT id, name, member_no, banned_at, telegram_chat_id FROM users WHERE telegram_chat_id = ?', chatId);
+    const user = await userByChat(chatId);
     if (!user) {
       await send(chatId, 'Merhaba! 👋 Bu botu kullanmak için FitTakip uygulamasında Profil → "Telegram\'ı bağla" düğmesine bas.', { reply_markup: { remove_keyboard: true } });
       return;
@@ -206,52 +364,176 @@ export function registerTelegramRoutes(app, h) {
       await send(chatId, 'Hesabın askıya alınmış.', { reply_markup: { remove_keyboard: true } });
       return;
     }
-    if (/^\/start\b|^\/yardim\b|^\/help\b/i.test(text) || text === BTN_HELP) {
-      await send(chatId, HELP);
-      return;
-    }
-    if (/^\/program\b|^\/bugun\b/i.test(text) || text === BTN_PROGRAM) {
-      await send(chatId, await programText(user));
-      return;
+    const cmd = (re) => re.exec(text);
+    if (/^\/(start|yardim|help)\b/i.test(text) || text === BTN_HELP) return send(chatId, HELP);
+    if (/^\/(program|bugun|antrenman)\b/i.test(text) || text === BTN_PROGRAM) {
+      const m = await programMessage(user);
+      return send(chatId, m.text, m.markup ? { reply_markup: m.markup } : {});
     }
     if (/^\/durdur\b/i.test(text)) {
       await db().run('UPDATE users SET telegram_steps_reminder = 0 WHERE id = ?', user.id);
-      await send(chatId, 'Tamam, gece adım sorusunu kapattım. Açmak için /baslat yaz.');
-      return;
+      return send(chatId, 'Tamam, gece adım sorusunu kapattım. Açmak için /baslat yaz.');
     }
     if (/^\/baslat\b/i.test(text)) {
       await db().run('UPDATE users SET telegram_steps_reminder = 1 WHERE id = ?', user.id);
-      await send(chatId, 'Gece adım sorusu açık 👍 Her gece 23:59\'da soracağım.');
-      return;
+      return send(chatId, 'Gece adım sorusu açık 👍 Her gece 23:59\'da soracağım.');
     }
-    const cmd = /^\/ad[iı]m\b\s*(.*)$/i.exec(text);
-    if (cmd || text === BTN_STEPS) {
-      const n = cmd ? parseStepCount(cmd[1]) : null;
-      if (n === null) {
-        await askSteps(user, todayTz(), { force: true });
-        return;
-      }
-      if (n > 150000) {
-        await send(chatId, 'Bu sayı çok büyük görünüyor 🤔 Günlük adım en fazla 150.000 olabilir.');
-        return;
-      }
-      await send(chatId, await saveSteps(user.id, todayTz(), n));
-      return;
+    // adım
+    const stepCmd = cmd(/^\/ad[iı]m\b\s*(.*)$/i);
+    if (stepCmd || text === BTN_STEPS || text === OLD_BTN_STEPS) {
+      const n = stepCmd ? parseStepCount(stepCmd[1]) : null;
+      if (n === null) return askSteps(user, todayTz(), { force: true });
+      if (n > 150000) return send(chatId, 'Bu sayı çok büyük görünüyor 🤔 Günlük adım en fazla 150.000 olabilir.');
+      return send(chatId, await saveSteps(user.id, todayTz(), n));
     }
+    // kilo
+    const kgCmd = cmd(/^\/kilo\b\s*(.*)$/i);
+    if (kgCmd || text === BTN_WEIGHT) {
+      const kg = kgCmd ? parseWeight(kgCmd[1]) : null;
+      if (kg === null) {
+        if (kgCmd?.[1]?.trim()) return send(chatId, 'Kiloyu anlayamadım 🤔 Örn. /kilo 82,4');
+        return askWeight(user);
+      }
+      return send(chatId, await saveWeight(user.id, todayTz(), kg));
+    }
+    // yemek
+    const foodCmd = cmd(/^\/yemek\b\s*(.*)$/is);
+    if (foodCmd || text === BTN_FOOD) {
+      if (!(await activePeriod(user, chatId))) return undefined;
+      const body = foodCmd?.[1]?.trim();
+      if (!body) return askFood(user);
+      if (!(await foodPreview(user, chatId, body))) return send(chatId, 'Bunu yiyecek listesinde bulamadım 🤔 Daha açık yaz, ör. "2 yumurta, 1 dilim ekmek".');
+      return undefined;
+    }
+    // menüler
+    if (/^\/men[uü]ler\b/i.test(text) || text === BTN_MENUS) {
+      if (!(await activePeriod(user, chatId))) return undefined;
+      const { menus } = await h.loadUserFoods(user.id);
+      if (!menus.length) return send(chatId, 'Kayıtlı menün yok.\nUygulamada Kalori → Menülerim\'den sık yediklerini kaydedebilirsin.');
+      return send(chatId, '⭐ Hangi menüyü ekleyeyim?', {
+        reply_markup: inline(menus.slice(0, 20).map((m) => [{ text: cut(`${m.name} · ${n0(m.totals.kcal)} kcal`, 60), callback_data: `m:${m.id}` }])),
+      });
+    }
+
+    // bekleyen soruya cevap (yanıtlanan mesaj ya da en son soru)
+    const prompt = await pendingPrompt(user.id, msg.reply_to_message?.message_id);
+    if (prompt?.kind === 'steps') {
+      const n = parseStepCount(text);
+      if (n !== null && (n >= 300 || n === 0 || parseWeight(text) === null)) {
+        if (n > 150000) return send(chatId, 'Bu sayı çok büyük görünüyor 🤔 Günlük adım en fazla 150.000 olabilir.');
+        const reply = await saveSteps(user.id, prompt.date, n);
+        await markAnswered(prompt.id);
+        return send(chatId, reply);
+      }
+    }
+    if (prompt?.kind === 'weight') {
+      const kg = parseWeight(text);
+      if (kg !== null) {
+        const reply = await saveWeight(user.id, prompt.date, kg);
+        await markAnswered(prompt.id);
+        return send(chatId, reply);
+      }
+    }
+    if (prompt?.kind === 'food') {
+      if (!(await activePeriod(user, chatId))) return undefined;
+      if (await foodPreview(user, chatId, text)) {
+        await markAnswered(prompt.id);
+        return undefined;
+      }
+      return send(chatId, 'Bunu yiyecek listesinde bulamadım 🤔 Daha açık yaz, ör. "2 yumurta, 1 dilim ekmek".');
+    }
+
+    // bağlamsız sayı: ondalıklı ya da "kg" → kilo; 300'den küçük tam sayı → kilo; büyük sayı → bugünün adımı
+    const kg = parseWeight(text);
     const n = parseStepCount(text);
+    if (kg !== null && (n === null || n < 300)) return send(chatId, await saveWeight(user.id, todayTz(), kg));
     if (n !== null) {
-      if (n > 150000) {
-        await send(chatId, 'Bu sayı çok büyük görünüyor 🤔 Günlük adım en fazla 150.000 olabilir.');
-        return;
-      }
-      const prompt = await promptFor(user.id, msg.reply_to_message?.message_id);
-      const date = prompt?.date ?? todayTz();
-      const reply = await saveSteps(user.id, date, n);
-      if (prompt) await db().run('UPDATE telegram_prompts SET answered_at = CURRENT_TIMESTAMP WHERE id = ?', prompt.id);
-      await send(chatId, reply);
+      if (n > 150000) return send(chatId, 'Bu sayı çok büyük görünüyor 🤔 Günlük adım en fazla 150.000 olabilir.');
+      return send(chatId, await saveSteps(user.id, todayTz(), n));
+    }
+    // serbest metin: yemek gibi görünüyorsa önizleme
+    const { active } = await h.listPeriods(user.id, todayTz());
+    if (active && (await foodPreview(user, chatId, text))) return undefined;
+    return send(chatId, `Bunu anlayamadım 🤔\nAşağıdaki düğmeleri kullanabilirsin.\n\n${HELP}`);
+  }
+
+  /* ── Düğmeler (callback) ────────────────────────────────────────── */
+  async function handleCallback(cq) {
+    const chatId = String(cq.message?.chat?.id ?? cq.from?.id ?? '');
+    const messageId = cq.message?.message_id;
+    const data = String(cq.data || '');
+    const answer = (text) => telegram.call('answerCallbackQuery', { callback_query_id: cq.id, ...(text ? { text } : {}) }).catch(() => {});
+    const user = chatId ? await userByChat(chatId) : null;
+    if (!user || user.banned_at) {
+      await answer('Hesap bulunamadı.');
       return;
     }
-    await send(chatId, `Bunu anlayamadım 🤔\nAdım için sadece sayıyı yaz (ör. 8500) ya da aşağıdaki düğmeleri kullan.\n\n${HELP}`);
+    let m;
+    try {
+      if (data === 'x') {
+        await answer();
+        await edit(chatId, messageId, 'İptal edildi.');
+      } else if ((m = /^(w|wf):(\d+):(\d+)$/.exec(data))) {
+        await answer('Kaydediliyor…');
+        await logWorkout(user, chatId, messageId, Number(m[2]), Number(m[3]), m[1] === 'wf');
+      } else if ((m = /^f:(\d+):(breakfast|lunch|dinner|snack)$/.exec(data))) {
+        const p = await loadPending(user.id, m[1]);
+        if (!p) {
+          await answer('Bu seçimin süresi dolmuş.');
+          await edit(chatId, messageId, 'Bu seçimin süresi dolmuş; yemeği tekrar yaz.');
+          return;
+        }
+        const prepared = await h.prepareEntryItems(user.id, p.items);
+        await h.insertEntries(user.id, p.date, m[2], prepared);
+        await db().run('DELETE FROM telegram_pending WHERE id = ?', Number(m[1]));
+        await answer('Eklendi ✓');
+        const kcal = prepared.reduce((t, x) => t + x.kcal, 0);
+        await edit(chatId, messageId, `✅ ${MEAL_LABEL[m[2]]} öğününe eklendi (${trDate(p.date)}):\n${prepared.map((x) => `• ${x.name} ${n0(x.grams)} g`).join('\n')}\nToplam ${n0(kcal)} kcal\n\n${await dayLine(user.id, p.date)}`);
+      } else if ((m = /^m:(\d+)$/.exec(data))) {
+        const menu = (await h.loadUserFoods(user.id)).menus.find((x) => x.id === Number(m[1]));
+        await answer();
+        if (!menu) {
+          await edit(chatId, messageId, 'Bu menü bulunamadı.');
+          return;
+        }
+        await edit(chatId, messageId, `⭐ ${menu.name} (${n0(menu.totals.kcal)} kcal)\nHangi öğüne ekleyeyim?`, mealButtons(`mm:${menu.id}`, mealForNow()));
+      } else if ((m = /^mm:(\d+):(breakfast|lunch|dinner|snack)$/.exec(data))) {
+        const menu = (await h.loadUserFoods(user.id)).menus.find((x) => x.id === Number(m[1]));
+        if (!menu) {
+          await answer('Menü bulunamadı.');
+          return;
+        }
+        if (!(await h.listPeriods(user.id, todayTz())).active) {
+          await answer('Kalori takibin kapalı.');
+          await edit(chatId, messageId, '🔒 Kalori takibin kapalı. /yemek yazarak dönem başlatabilirsin.');
+          return;
+        }
+        const date = todayTz();
+        const prepared = await h.prepareEntryItems(user.id, [{ food_key: `m${menu.id}`, grams: menu.totals.grams, portion_label: '1 porsiyon' }]);
+        await h.insertEntries(user.id, date, m[2], prepared);
+        await answer('Eklendi ✓');
+        await edit(chatId, messageId, `✅ ${menu.name} ${MEAL_LABEL[m[2]]} öğününe eklendi (${n0(prepared[0].kcal)} kcal).\n\n${await dayLine(user.id, date)}`);
+      } else if ((m = /^p:(\d+)$/.exec(data))) {
+        const days = Number(m[1]);
+        try {
+          const period = await h.startPeriod(user.id, todayTz(), days);
+          await answer('Dönem başladı 🔥');
+          await edit(chatId, messageId, `🔥 ${days % 7 === 0 ? `${days / 7} haftalık` : `${days} günlük`} dönemin başladı! (${trDate(period.start_date)} – ${trDate(period.end_date)})\nArtık ${BTN_FOOD} ya da ${BTN_MENUS} ile yediklerini ekleyebilirsin.`);
+        } catch (err) {
+          await answer(err.message.slice(0, 180));
+        }
+      } else {
+        await answer();
+      }
+    } catch (err) {
+      console.error('Telegram düğmesi işlenemedi:', err);
+      await answer(err.status && err.status < 500 ? err.message.slice(0, 180) : 'Bir hata oldu, tekrar dene.');
+    }
+  }
+
+  async function handleUpdate(update) {
+    if (update?.callback_query) return handleCallback(update.callback_query);
+    return handleMessage(update?.message || update?.edited_message);
   }
 
   // Telegram buraya mesaj gönderir (giriş gerektirmez; gizli başlıkla doğrulanır)
@@ -304,12 +586,19 @@ export function registerTelegramRoutes(app, h) {
       botName = await botUsername().catch(() => null);
       webhook = await telegram.call('getWebhookInfo').catch((err) => ({ error: err.message }));
     }
+    const allowed = Array.isArray(webhook?.allowed_updates) ? webhook.allowed_updates : null;
     res.json({
       enabled: telegram.enabled,
       bot_username: botName,
       cron_ready: Boolean(cronSecret),
       linked_users: Number(linked?.n || 0),
-      webhook: webhook && { url: webhook.url || '', pending: webhook.pending_update_count ?? 0, last_error: webhook.last_error_message || webhook.error || null },
+      webhook: webhook && {
+        url: webhook.url || '',
+        pending: webhook.pending_update_count ?? 0,
+        last_error: webhook.last_error_message || webhook.error || null,
+        // eski kurulumda düğmeler (callback) açık değilse yenilenmeli
+        needs_refresh: Boolean(webhook.url) && Boolean(allowed) && !allowed.includes('callback_query'),
+      },
       time_zone: timeZone,
     });
   });
@@ -318,15 +607,11 @@ export function registerTelegramRoutes(app, h) {
     if (!telegram.enabled) throw new HttpError(503, 'Önce Vercel\'de TELEGRAM_BOT_TOKEN ayarla.');
     const base = `${req.protocol}://${req.get('host')}`;
     const url = `${base}/api/telegram/webhook`;
-    await telegram.call('setWebhook', { url, secret_token: webhookSecret, allowed_updates: ['message', 'edited_message'], drop_pending_updates: true });
-    await telegram.call('setMyCommands', {
-      commands: [
-        { command: 'program', description: 'Bugünkü antrenman programım' },
-        { command: 'adim', description: 'Bugünün adımını yaz (ör. /adim 8500)' },
-        { command: 'yardim', description: 'Yardım' },
-        { command: 'durdur', description: 'Gece adım sorusunu kapat' },
-        { command: 'baslat', description: 'Gece adım sorusunu aç' },
-      ],
+    await telegram.call('setWebhook', { url, secret_token: webhookSecret, allowed_updates: ['message', 'edited_message', 'callback_query'], drop_pending_updates: true });
+    await telegram.call('setMyCommands', { commands: BOT_COMMANDS }).catch(() => {});
+    await telegram.call('setMyShortDescription', { short_description: 'FitTakip: adım, kilo, yemek ve antrenmanını Telegram\'dan kaydet.' }).catch(() => {});
+    await telegram.call('setMyDescription', {
+      description: 'FitTakip botu 💪\n\n• Her gece günün adımını sorar\n• Bugünkü antrenmanını gösterir, dokununca kaydeder\n• Yemek ve kayıtlı menülerini ekler\n• Günlük kilonu kaydeder\n\nBaşlamak için uygulamada Profil → "Telegram\'ı bağla".',
     }).catch(() => {});
     res.json({ ok: true, url });
   });
@@ -344,4 +629,5 @@ export function registerTelegramRoutes(app, h) {
 export const telegramCleanupStatements = (id) => [
   ['DELETE FROM telegram_links WHERE user_id = ?', id],
   ['DELETE FROM telegram_prompts WHERE user_id = ?', id],
+  ['DELETE FROM telegram_pending WHERE user_id = ?', id],
 ];

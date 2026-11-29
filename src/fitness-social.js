@@ -337,14 +337,67 @@ export function registerFitnessSocialRoutes(app, h) {
     res.json({ session: sessionOut(await ownSession(req.user.id, req.params.id)) });
   });
 
-  app.post('/api/workouts/sessions', async (req, res) => {
-    const s = await cleanSession(req.user.id, req.body);
-    const row = await db().get(`
+  const insertSession = (userId, s) => db().get(`
       INSERT INTO workout_sessions (user_id, date, program_id, program_name, day_name, duration_min, notes, exercises_json, volume_kg, set_count)
       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING *`,
-    req.user.id, s.date, s.program_id, s.program_name, s.day_name, s.duration_min, s.notes, JSON.stringify(s.exercises), s.volume_kg, s.set_count);
+  userId, s.date, s.program_id, s.program_name, s.day_name, s.duration_min, s.notes, JSON.stringify(s.exercises), s.volume_kg, s.set_count);
+
+  app.post('/api/workouts/sessions', async (req, res) => {
+    const s = await cleanSession(req.user.id, req.body);
+    const row = await insertSession(req.user.id, s);
     res.status(201).json({ session: sessionOut(row), records: await newRecords(req.user.id, row) });
   });
+
+  /** Her hareketin son yapılışı (ana setler ve ısınma setleri ayrı) */
+  async function lastPerformance(userId) {
+    const rows = await db().all('SELECT exercises_json FROM workout_sessions WHERE user_id = ? ORDER BY date DESC, id DESC LIMIT 300', userId);
+    const last = new Map();
+    for (const r of rows) {
+      for (const e of json(r.exercises_json, [])) {
+        const key = normalize(e.name);
+        if (last.has(key)) continue;
+        const done = (e.sets || []).filter((x) => x.done);
+        last.set(key, { sets: done.filter((x) => !x.warmup), warmups: done.filter((x) => x.warmup) });
+      }
+    }
+    return last;
+  }
+  const firstNum = (text) => {
+    const m = /\d+(?:[.,]\d+)?/.exec(String(text ?? ''));
+    return m ? Number(m[0].replace(',', '.')) : null;
+  };
+
+  /**
+   * Bir program gününü "yapıldı" olarak kaydeder (Telegram'daki gün düğmeleri için).
+   * Setler programdaki gibi; varsa geçen seferki kilo ve tekrarlarla doldurulur.
+   * Aynı gün aynı antrenman zaten varsa force olmadan kaydetmez.
+   */
+  async function logProgramDay(userId, programId, dayIndex, date, { force = false } = {}) {
+    const row = await db().get('SELECT * FROM workout_programs WHERE id = ? AND user_id = ?', Number(programId), userId);
+    if (!row) throw new HttpError(404, 'Program bulunamadı.');
+    const day = json(row.days_json, [])[Number(dayIndex)];
+    if (!day) throw new HttpError(404, 'Program günü bulunamadı.');
+    if (!force) {
+      const dup = await db().get('SELECT id FROM workout_sessions WHERE user_id = ? AND date = ? AND day_name = ?', userId, date, day.name);
+      if (dup) return { duplicate: true, program_name: row.name, day_name: day.name };
+    }
+    const last = await lastPerformance(userId);
+    const exercises = day.exercises.map((e) => {
+      const l = last.get(normalize(e.name));
+      if (libraryExercise(e.name)?.type === 'cardio') {
+        return { name: e.name, sets: Array.from({ length: Math.max(1, e.sets || 1) }, (_, i) => ({ minutes: l?.sets?.[i]?.minutes ?? firstNum(e.reps), km: l?.sets?.[i]?.km ?? null, done: true })) };
+      }
+      const warm = Array.from({ length: e.warmup_sets || 0 }, (_, i) => ({ reps: l?.warmups?.[i]?.reps ?? [10, 6, 4, 3, 2][Math.min(i, 4)], weight_kg: l?.warmups?.[i]?.weight_kg ?? null, warmup: true, done: true }));
+      const work = Array.from({ length: Math.max(1, e.sets || 1) }, (_, i) => {
+        const prev = l?.sets?.[i] || l?.sets?.[l.sets.length - 1];
+        return { reps: prev?.reps ?? firstNum(e.reps), weight_kg: prev?.weight_kg ?? e.weight_kg ?? null, done: true };
+      });
+      return { name: e.name, sets: [...warm, ...work] };
+    });
+    const s = await cleanSession(userId, { date, program_id: row.id, program_name: row.name, day_name: day.name, exercises });
+    const inserted = await insertSession(userId, s);
+    return { session: sessionOut(inserted, { full: false }), records: await newRecords(userId, inserted), program_name: row.name, day_name: day.name };
+  }
 
   app.put('/api/workouts/sessions/:id', async (req, res) => {
     const old = await ownSession(req.user.id, req.params.id);
@@ -809,7 +862,7 @@ export function registerFitnessSocialRoutes(app, h) {
     };
   }
 
-  return { socialSummary, adminOverview, scheduleFor };
+  return { socialSummary, adminOverview, scheduleFor, logProgramDay };
 }
 
 /** Kullanıcı silinirken temizlenecek sosyal/antrenman satırları */

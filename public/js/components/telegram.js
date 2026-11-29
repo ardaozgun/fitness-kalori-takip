@@ -5,10 +5,10 @@ import { api } from '../api.js';
 import { h, icon, toast, errorToast, confirmDialog } from '../ui.js';
 
 const FEATURES = [
+  ['dumbbell', 'Bugünkü programım', 'Günün antrenmanı; programındaki günler (İtiş, Çekiş, Bacak…) düğme olarak gelir, dokununca kaydedilir.'],
   ['footprints', 'Gece adım sorusu', 'Her gece 23:59\'da "bugün kaç adım attın?" diye sorar; sabah cevap versen de o güne yazar.'],
-  ['dumbbell', 'Bugünkü programım', 'Haftalık planındaki günün antrenmanı (ör. PPL → Bacak, Üst/Alt → Alt) ve hareketleri.'],
-  ['bell', 'Duyurular', 'Site duyuruları Telegram\'a da gelir.'],
-  ['utensils', 'Yakında', 'Yemek yazarak ekleme ve kayıtlı menülerden ekleme.'],
+  ['utensils', 'Yemek ve menüler', '"50 gr yulaf, 1 muz" yaz ya da kayıtlı menüne dokun; öğünü seç, eklensin.'],
+  ['scale', 'Günlük kilo', '/kilo 82,4 ya da ⚖️ Kilo düğmesi.'],
 ];
 
 export function telegramSoonDialog() {
@@ -82,7 +82,7 @@ export function telegramCard() {
       });
       el.replaceChildren(
         head(`@${st.bot_username || 'bot'} · bağlı değil`, null),
-        h('ul', { class: 'tg-features' }, FEATURES.slice(0, 3).map(([ico, title, text]) => h('li', {}, icon(ico), h('span', {}, h('b', {}, title), ' — ', text)))),
+        h('ul', { class: 'tg-features' }, FEATURES.map(([ico, title, text]) => h('li', {}, icon(ico), h('span', {}, h('b', {}, title), ' — ', text)))),
         connect,
         area);
       return;

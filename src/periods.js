@@ -48,15 +48,19 @@ export function registerPeriodRoutes(app, h) {
     const today = todayOf(req);
     const days = optNum(req.body?.days, 'Süre', 1, 180);
     if (days === null) throw bad('Kaç gün süreceğini seç.');
-    const { active } = await listFor(req.user.id, today);
+    res.status(201).json({ period: await startPeriod(req.user.id, today, days) });
+  });
+
+  async function startPeriod(userId, today, days) {
+    const { active } = await listFor(userId, today);
     if (active) throw new HttpError(409, 'Zaten devam eden bir dönemin var. Önce onu bitir.');
     const n = Math.round(days);
     const row = await db().get(
       'INSERT INTO diet_periods (user_id, start_date, end_date, days) VALUES (?, ?, ?, ?) RETURNING *',
-      req.user.id, today, addDays(today, n - 1), n,
+      userId, today, addDays(today, n - 1), n,
     );
-    res.status(201).json({ period: periodOut(row, today) });
-  });
+    return periodOut(row, today);
+  }
 
   async function ownPeriod(userId, id) {
     const row = await db().get('SELECT * FROM diet_periods WHERE id = ? AND user_id = ?', intParam(id), userId);
@@ -171,7 +175,7 @@ export function registerPeriodRoutes(app, h) {
     res.json(await report(req.user.id, row, todayOf(req)));
   });
 
-  return { listFor };
+  return { listFor, startPeriod };
 }
 
 /** Önce/sonra: aynı pozda, farklı tarihli ilk ve son fotoğraf; yoksa en son fotoğraf */

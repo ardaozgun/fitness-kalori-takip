@@ -51,7 +51,7 @@ before(async () => {
     const { default: pg } = await import('pg');
     const c = new pg.Client({ connectionString: PG_URL });
     await c.connect();
-    await c.query('DROP TABLE IF EXISTS telegram_prompts, telegram_links, announcement_reads, announcements, diet_periods, progress_photos, steps, workout_schedule, messages, friendships, workout_sessions, workout_programs, activity, logins, counters, saved_menus, body_metrics, custom_foods, entries, meal_photos, profiles, sessions, users CASCADE');
+    await c.query('DROP TABLE IF EXISTS telegram_pending, telegram_prompts, telegram_links, announcement_reads, announcements, diet_periods, progress_photos, steps, workout_schedule, messages, friendships, workout_sessions, workout_programs, activity, logins, counters, saved_menus, body_metrics, custom_foods, entries, meal_photos, profiles, sessions, users CASCADE');
     await c.end();
   }
   const listen = (app) => new Promise((resolve) => {
@@ -1340,7 +1340,7 @@ test('Telegram: bağlama, 23:59 adım sorusu (cevap sorulan güne yazılır), /a
 
     // bugünkü programım
     await hook('📋 Bugünkü programım');
-    assert.match(lastText(), /Haftalık planın yok/);
+    assert.match(lastText(), /Henüz antrenman programın yok/);
     const prog = (await api('/workouts/programs', { method: 'POST', body: { template: 'ppl' } })).data.program;
     // 3 Ocak 2027 Pazar → weekday 6
     await api('/workouts/schedule?today=2027-01-03', { method: 'PUT', body: { days: [{ weekday: 6, program_id: prog.id, day_index: 2 }] } });
@@ -1396,4 +1396,143 @@ test('Telegram kapalıyken bağlama ve webhook çalışmaz', async () => {
   assert.equal((await api('/telegram/link', { method: 'POST' })).status, 503);
   assert.equal((await fetch(`${base}/api/telegram/webhook`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}' })).status, 404);
   assert.equal((await fetch(`${base}/api/telegram/cron`)).status, 401);
+});
+
+test('Telegram: kilo, yemek (dönem başlatma ve öğün seçimi), menülerim ve antrenman düğmeleri', async () => {
+  const sent = [];
+  let mid = 5000;
+  const fakeTg = {
+    enabled: true,
+    async call(method, payload = {}) {
+      sent.push({ method, ...payload });
+      if (method === 'getMe') return { username: 'FitTestBot' };
+      if (method === 'sendMessage') return { message_id: ++mid };
+      if (method === 'getWebhookInfo') return { url: 'https://x/api/telegram/webhook', allowed_updates: ['message', 'edited_message'] };
+      return true;
+    },
+  };
+  let now = Date.parse('2027-02-10T09:00:00Z'); // 10 Şubat 2027 Çarşamba, 12:00 Türkiye
+  const { s, root } = await adminServer({
+    adminEmails: ['tg2-yonetici@test.com'], clock: () => now, telegram: fakeTg,
+    telegramConfig: { token: 't', webhookSecret: 'kanca2', cronSecret: 'gece', timeZone: 'Europe/Istanbul' },
+  });
+  const post = (body) => fetch(`${root()}/api/telegram/webhook`, {
+    method: 'POST', headers: { 'Content-Type': 'application/json', 'x-telegram-bot-api-secret-token': 'kanca2' }, body: JSON.stringify(body),
+  });
+  const hook = (text, extra = {}) => post({ message: { message_id: 1, chat: { id: 777, type: 'private' }, from: { id: 777, username: 'sporcu' }, text, ...extra } });
+  const tap = (data, messageId = 42, chat = 777) => post({ callback_query: { id: `cb${Math.random()}`, from: { id: chat }, message: { message_id: messageId, chat: { id: chat, type: 'private' } }, data } });
+  const lastSend = () => sent.filter((m) => m.method === 'sendMessage').at(-1);
+  const lastEdit = () => sent.filter((m) => m.method === 'editMessageText').at(-1);
+  const buttons = (m) => (m.reply_markup?.inline_keyboard || []).flat();
+  try {
+    const boss = client(root);
+    const api = client(root);
+    await reg(boss, 'Yönetici 2', 'tg2-yonetici@test.com');
+    await reg(api, 'Sporcu Tg', 'sporcu-tg@test.com');
+    const token = /start=([A-Za-z0-9_-]+)/.exec((await api('/telegram/link', { method: 'POST' })).data.url)[1];
+    await hook(`/start ${token}`);
+    const kb = lastSend().reply_markup.keyboard.flat().map((b) => b.text);
+    assert.deepEqual(kb, ['📋 Bugünkü programım', '👣 Adım', '⚖️ Kilo', '🍽️ Yemek ekle', '⭐ Menülerim', '❓ Yardım']);
+
+    // kilo
+    await hook('/kilo 82,4');
+    assert.match(lastSend().text, /10 Şubat: 82,4 kg kaydedildi/);
+    await hook('⚖️ Kilo');
+    assert.match(lastSend().text, /Bugünkü kilon kaç\? \(son: 82,4 kg/);
+    await hook('81.9');
+    assert.match(lastSend().text, /81,9 kg kaydedildi/);
+    let body = (await api('/body?limit=5')).data.items;
+    assert.equal(body[0].weight_kg, 81.9);
+    await hook('80'); // bağlamsız küçük sayı → kilo
+    assert.match(lastSend().text, /80 kg kaydedildi/);
+    await hook('/kilo abc');
+    assert.match(lastSend().text, /anlayamadım/);
+
+    // yemek: dönem kapalıyken başlatma düğmeleri
+    await hook('/yemek 50 gr yulaf');
+    assert.match(lastSend().text, /Kalori takibin şu an kapalı/);
+    assert.ok(buttons(lastSend()).some((b) => b.callback_data === 'p:14'));
+    await tap('p:14');
+    assert.match(lastEdit().text, /2 haftalık dönemin başladı/);
+    assert.equal((await api('/periods?today=2027-02-10')).data.active.total_days, 14);
+    await hook('/yemek 50 gr yulaf, 1 muz');
+    const prev = lastSend();
+    assert.match(prev.text, /Yulaf ezmesi — 50 g/);
+    assert.match(prev.text, /Hangi öğüne/);
+    const lunch = buttons(prev).find((b) => /:lunch$/.test(b.callback_data));
+    assert.match(lunch.text, /^✓ Öğlen/); // saat 12 → öğlen önerilir
+    await tap(lunch.callback_data, prev.message_id ?? 43);
+    assert.match(lastEdit().text, /Öğlen öğününe eklendi \(10 Şubat\)/);
+    assert.match(lastEdit().text, /Bugün: \d/);
+    let day = (await api('/entries?date=2027-02-10')).data;
+    assert.equal(day.entries.length, 2);
+    assert.ok(day.entries.every((e) => e.meal === 'lunch'));
+    await tap(lunch.callback_data); // aynı seçim ikinci kez işlenmez
+    assert.match(lastEdit().text, /süresi dolmuş/);
+    // düğmeyle sor → serbest yazı
+    await hook('🍽️ Yemek ekle');
+    assert.match(lastSend().text, /Ne yedin/);
+    await hook('2 yumurta');
+    const prev2 = lastSend();
+    assert.match(prev2.text, /Yumurta/);
+    await tap(buttons(prev2).find((b) => /:breakfast$/.test(b.callback_data)).callback_data);
+    day = (await api('/entries?date=2027-02-10')).data;
+    assert.equal(day.entries.filter((e) => e.meal === 'breakfast').length, 1);
+    await hook('🍽️ Yemek ekle');
+    await tap('x');
+    assert.equal(lastEdit().text, 'İptal edildi.');
+
+    // menülerim
+    await hook('⭐ Menülerim');
+    assert.match(lastSend().text, /Kayıtlı menün yok/);
+    const menu = (await api('/menus', { method: 'POST', body: { name: 'Yulaflı kahvaltı', items: [{ food_key: 'yulaf', grams: 50 }, { food_key: 'muz', grams: 120 }] } })).data.menu;
+    await hook('/menuler');
+    const mb = buttons(lastSend());
+    assert.match(mb[0].text, /^Yulaflı kahvaltı · \d+ kcal$/);
+    await tap(mb[0].callback_data);
+    assert.match(lastEdit().text, /Hangi öğüne/);
+    const mm = buttons(lastEdit()).find((b) => /:dinner$/.test(b.callback_data));
+    await tap(mm.callback_data);
+    assert.match(lastEdit().text, /Yulaflı kahvaltı Akşam öğününe eklendi/);
+    day = (await api('/entries?date=2027-02-10')).data;
+    const dinner = day.entries.find((e) => e.meal === 'dinner');
+    assert.equal(dinner.food_key, `m${menu.id}`);
+    assert.equal(dinner.portion_label, '1 porsiyon');
+
+    // antrenman düğmeleri
+    const ppl = (await api('/workouts/programs', { method: 'POST', body: { template: 'ppl' } })).data.program;
+    await api('/workouts/schedule?today=2027-02-10', { method: 'PUT', body: { days: [{ weekday: 2, program_id: ppl.id, day_index: 1 }] } }); // Çarşamba = Çekiş
+    await hook('/program');
+    const pm = lastSend();
+    assert.match(pm.text, /Bugün \(Çarşamba\)/);
+    assert.match(pm.text, /dokun, kaydedeyim/);
+    const pb = buttons(pm);
+    assert.deepEqual(pb.map((b) => b.callback_data), [`w:${ppl.id}:0`, `w:${ppl.id}:1`, `w:${ppl.id}:2`]);
+    assert.match(pb[1].text, /^⭐ /);
+    await tap(pb[2].callback_data); // Bacak'ı kaydet
+    assert.match(lastEdit().text, new RegExp(`${ppl.days[2].name} \\(.+\\) 10 Şubat gününe kaydedildi`));
+    let sessions = (await api('/workouts/sessions?from=2027-02-10&to=2027-02-10')).data.sessions;
+    assert.equal(sessions.length, 1);
+    assert.equal(sessions[0].day_name, ppl.days[2].name);
+    assert.ok(sessions[0].set_count >= 15);
+    await tap(pb[2].callback_data); // aynı gün tekrar → onay
+    assert.match(lastEdit().text, /zaten .* kayıtlı/);
+    await tap(`wf:${ppl.id}:2`);
+    sessions = (await api('/workouts/sessions?from=2027-02-10&to=2027-02-10')).data.sessions;
+    assert.equal(sessions.length, 2);
+    // bağlanmamış sohbetten gelen düğme işlenmez
+    await tap(`w:${ppl.id}:0`, 1, 999);
+    assert.equal((await api('/workouts/sessions?from=2027-02-10&to=2027-02-10')).data.sessions.length, 2);
+
+    // kurulum: düğmeler için callback_query açılır, komut menüsü ayarlanır
+    assert.equal((await boss('/admin/telegram')).data.webhook.needs_refresh, true);
+    await boss('/admin/telegram/setup', { method: 'POST' });
+    const wh = sent.filter((m) => m.method === 'setWebhook').at(-1);
+    assert.ok(wh.allowed_updates.includes('callback_query'));
+    const cmds = sent.filter((m) => m.method === 'setMyCommands').at(-1).commands.map((c) => c.command);
+    assert.deepEqual(cmds, ['program', 'yemek', 'menuler', 'kilo', 'adim', 'yardim', 'durdur', 'baslat']);
+    void now;
+  } finally {
+    s.close();
+  }
 });
