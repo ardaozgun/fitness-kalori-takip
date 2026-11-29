@@ -23,7 +23,9 @@ const db = () => openDatabase(dbConfig); // ilk istekte açılır; geçici hatad
 const ai = createAI({ model: process.env.AI_MODEL || DEFAULT_MODEL, foods: FOODS });
 // Kullanıcı hesapları (giriş/kayıt) açık. Tek kullanıcılı, girişsiz kullanım için: LOGIN_REQUIRED=false
 const loginRequired = process.env.LOGIN_REQUIRED !== 'false';
-const app = createApp({ app: express(), db, ai, loginRequired });
+// Site yöneticisi: varsayılan olarak 1 numaralı üye (#001). İstenirse ADMIN_EMAILS=a@b.com,c@d.com ile belirlenir.
+const adminEmails = (process.env.ADMIN_EMAILS || '').split(',');
+const app = createApp({ app: express(), db, ai, loginRequired, adminEmails });
 
 export default app;
 

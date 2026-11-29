@@ -51,7 +51,7 @@ before(async () => {
     const { default: pg } = await import('pg');
     const c = new pg.Client({ connectionString: PG_URL });
     await c.connect();
-    await c.query('DROP TABLE IF EXISTS saved_menus, body_metrics, custom_foods, entries, meal_photos, profiles, sessions, users CASCADE');
+    await c.query('DROP TABLE IF EXISTS counters, saved_menus, body_metrics, custom_foods, entries, meal_photos, profiles, sessions, users CASCADE');
     await c.end();
   }
   const listen = (app) => new Promise((resolve) => {
@@ -441,6 +441,98 @@ test('giriş açılınca girişsiz moddaki veriler ilk açılan hesaba aktarıl�
     assert.equal((await second(`/entries?date=${today}`)).data.entries.length, 0);
   } finally {
     secured.close();
+  }
+});
+
+test('üye numaraları ve yönetici (#001) yetkisi', async () => {
+  const db = await freshDb();
+  if (PG_URL) { // paylaşılan PostgreSQL'de temiz başla
+    await db.run('DELETE FROM users');
+    await db.run('UPDATE counters SET value = 0');
+  }
+  const app = createApp({ db, ai: createAI({ client: fakeClient, foods: FOODS }) });
+  const s = await new Promise((resolve) => { const x = app.listen(0, '127.0.0.1', () => resolve(x)); });
+  const root = () => `http://127.0.0.1:${s.address().port}`;
+  try {
+    const admin = client(root);
+    const ayse = client(root);
+    const can = client(root);
+    const r1 = await admin('/auth/register', { method: 'POST', body: { name: 'Site Sahibi', email: 'sahip@test.com', password: '123456' } });
+    const r2 = await ayse('/auth/register', { method: 'POST', body: { name: 'Ayşe', email: 'ayse2@test.com', password: '123456' } });
+    assert.equal(r1.data.user.member_no, 1);
+    assert.equal(r2.data.user.member_no, 2);
+    assert.equal((await admin('/auth/me')).data.user.is_admin, true);
+    assert.equal((await ayse('/auth/me')).data.user.is_admin, false);
+
+    // silinen üyenin numarası tekrar kullanılmaz
+    await can('/auth/register', { method: 'POST', body: { name: 'Can', email: 'can2@test.com', password: '123456' } });
+    await can('/auth/account', { method: 'DELETE', body: { password: '123456' } });
+    const r4 = await client(root)('/auth/register', { method: 'POST', body: { name: 'Deniz', email: 'deniz2@test.com', password: '123456' } });
+    assert.equal(r4.data.user.member_no, 4);
+
+    // Ayşe veri girer; yönetici görür, Ayşe yönetim uçlarına giremez
+    await ayse('/entries', { method: 'POST', body: { date: today, meal: 'lunch', items: [{ food_key: 'lahmacun', grams: 130 }] } });
+    await ayse('/body', { method: 'POST', body: { date: today, weight_kg: 61.5 } });
+    await ayse('/menus', { method: 'POST', body: { name: 'Öğle menüsü', items: [{ food_key: 'ayran', grams: 200 }] } });
+    for (const path of ['/admin/users', '/admin/users/1', '/admin/users/1/day', '/admin/users/1/days']) {
+      assert.equal((await ayse(path)).status, 403, path);
+    }
+
+    const list = await admin(`/admin/users?today=${today}`);
+    assert.equal(list.status, 200);
+    assert.deepEqual(list.data.users.map((u) => u.member_no), [1, 2, 4]);
+    assert.equal(list.data.totals.users, 3);
+    assert.equal(list.data.totals.active_7d, 1);
+    const ayseRow = list.data.users.find((u) => u.email === 'ayse2@test.com');
+    assert.equal(ayseRow.entry_count, 1);
+    assert.equal(ayseRow.last_weight_kg, 61.5);
+    assert.equal(ayseRow.menu_count, 1);
+    assert.match(ayseRow.created_at, /^\d{4}-\d{2}-\d{2}T/);
+    // şifre ya da oturum bilgisi asla dönmez
+    assert.ok(!JSON.stringify(list.data).includes('password'));
+    assert.ok(!JSON.stringify(list.data).includes('scrypt$'));
+
+    const detail = await admin(`/admin/users/${ayseRow.id}?today=${today}`);
+    assert.equal(detail.status, 200);
+    assert.equal(detail.data.user.member_no, 2);
+    assert.equal(detail.data.body[0].weight_kg, 61.5);
+    assert.equal(detail.data.menus[0].name, 'Öğle menüsü');
+    assert.equal(detail.data.analytics.logged_days, 1);
+    assert.ok(!JSON.stringify(detail.data).includes('scrypt$'));
+    const day = await admin(`/admin/users/${ayseRow.id}/day?date=${today}`);
+    assert.equal(day.data.entries[0].name, 'Lahmacun');
+    assert.equal((await admin(`/admin/users/${ayseRow.id}/days?end=${today}&days=7`)).data.days.at(-1).count, 1);
+    assert.equal((await admin('/admin/users/99999')).status, 404);
+    // yönetici başkasının verisini değiştiremez: yönetim uçları salt okunur
+    assert.equal((await admin(`/admin/users/${ayseRow.id}`, { method: 'DELETE' })).status, 404);
+  } finally {
+    s.close();
+  }
+});
+
+test('ADMIN_EMAILS ile yönetici belirlenebilir; girişsiz modda yönetici yoktur', async () => {
+  const db = await freshDb();
+  const ai = createAI({ client: fakeClient, foods: FOODS });
+  const listen = (app) => new Promise((resolve) => { const x = app.listen(0, '127.0.0.1', () => resolve(x)); });
+  const s = await listen(createApp({ db, ai, adminEmails: ['Patron@Test.com'] }));
+  const root = () => `http://127.0.0.1:${s.address().port}`;
+  try {
+    const first = client(root);
+    const boss = client(root);
+    await first('/auth/register', { method: 'POST', body: { name: 'İlk', email: 'ilk@test.com', password: '123456' } });
+    await boss('/auth/register', { method: 'POST', body: { name: 'Patron', email: 'patron@test.com', password: '123456' } });
+    assert.equal((await first('/admin/users')).status, 403);
+    assert.equal((await boss('/admin/users')).status, 200);
+  } finally {
+    s.close();
+  }
+  const open = await listen(createApp({ db, ai, loginRequired: false }));
+  try {
+    const me = await (await fetch(`http://127.0.0.1:${open.address().port}/api/auth/me`)).json();
+    assert.equal(me.user.is_admin, false);
+    assert.equal((await fetch(`http://127.0.0.1:${open.address().port}/api/admin/users`)).status, 403);
+  } finally {
+    open.close();
   }
 });
 

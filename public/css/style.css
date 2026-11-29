@@ -156,6 +156,9 @@ p { margin: 0; }
   display: flex; align-items: center; gap: 8px; padding: 4px 10px 4px 4px; border-radius: 999px;
   border: 1px solid var(--border); background: var(--surface); color: var(--text); text-decoration: none; font-size: 0.9rem;
 }
+.user-chip .member-no { font-size: 0.75rem; font-weight: 700; color: var(--text-3); font-variant-numeric: tabular-nums; }
+.member-card { display: flex; align-items: center; gap: 14px; padding: 12px 14px; margin-bottom: 14px; border-radius: var(--radius-sm); background: var(--brand-soft); }
+.member-big { font-size: 1.6rem; font-weight: 800; color: var(--brand-strong); }
 .avatar {
   width: 28px; height: 28px; border-radius: 50%; display: grid; place-items: center;
   background: var(--brand-soft); color: var(--brand-strong); font-weight: 700; font-size: 0.85rem;
@@ -476,6 +479,13 @@ dialog.modal::backdrop { background: rgba(10, 14, 12, 0.45); }
 .menu-items .nm { flex: 1; min-width: 0; font-weight: 600; }
 .menu-items .am { font-size: 0.85rem; white-space: nowrap; }
 .menu-items .kc { width: 72px; text-align: right; white-space: nowrap; color: var(--text-2); }
+
+/* ── Yönetim ───────────────────────────────────────────────────────── */
+.admin-table tr.clickable { cursor: pointer; }
+.admin-table tr.clickable:hover td, .admin-table tr.clickable:focus td { background: var(--brand-soft); }
+.admin-table .link { color: var(--brand-strong); font-weight: 600; }
+.admin-meal { margin-top: 16px; }
+.admin-meal .entry:first-of-type { border-top: 1px solid var(--border); }
 
 /* ── Günlük ────────────────────────────────────────────────────────── */
 .date-nav { display: flex; align-items: center; gap: 8px; }

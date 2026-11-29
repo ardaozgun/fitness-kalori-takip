@@ -24,7 +24,9 @@ export async function render(root, ctx) {
     isRegister ? field('Ad', name) : null,
     field('E-posta', email),
     h('div', { class: 'pw-wrap' }, field('Şifre', password), showPw),
-    submit);
+    submit,
+    isRegister ? h('p', { class: 'tiny muted', style: { textAlign: 'center' } },
+      'Kayıt olarak hesap bilgilerinin ve girdiğin kayıtların (yemek, kilo, ölçüler) bu sitede saklanacağını ve site yöneticisi tarafından görülebileceğini kabul etmiş olursun.') : null);
 
   form.addEventListener('submit', async (e) => {
     e.preventDefault();

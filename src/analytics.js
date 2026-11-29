@@ -311,7 +311,7 @@ function buildInsights({ days, logged, averages, goal, targets, macroSplit, week
   if (dinner && dinner.pct > 45) add('info', `Günlük kalorinin %${dinner.pct}'i akşam yemeğinden geliyor; öğünleri daha dengeli dağıtmak tokluğu artırabilir.`);
   const snack = meals.find((m) => m.meal === 'snack');
   if (snack && snack.pct > 30) add('info', `Atıştırmalıklar (Diğer) kalorinin %${snack.pct}'ini oluşturuyor.`);
-  if (topFoods[0] && topFoods[0].pct >= 15) add('info', `En çok kaloriyi "${topFoods[0].name}" yiyeceğinden aldın (toplamın %${topFoods[0].pct}'i).`);
+  if (topFoods[0] && topFoods[0].pct >= 15) add('info', `En çok kaloriyi "${topFoods[0].name}" yiyeceğinden aldın (toplamın %${n0(topFoods[0].pct)}'i).`);
 
   if (weight?.weekly_rate !== null && weight?.weekly_rate !== undefined) {
     const r = weight.weekly_rate;

@@ -1,10 +1,11 @@
 import { api, setUnauthorizedHandler } from './api.js';
-import { h, mount, initials, loading, errorToast } from './ui.js';
+import { h, mount, initials, loading, errorToast, memberNo } from './ui.js';
 import { destroyCharts } from './charts.js';
 import * as authPage from './pages/auth.js';
 import * as dashboardPage from './pages/dashboard.js';
 import * as mealsPage from './pages/meals.js';
 import * as menusPage from './pages/menus.js';
+import * as adminPage from './pages/admin.js';
 import * as bodyPage from './pages/body.js';
 import * as analyticsPage from './pages/analytics.js';
 import * as profilePage from './pages/profile.js';
@@ -16,6 +17,7 @@ const NAV_ITEMS = {
   vucut: { path: '/vucut', label: 'Vücut', ico: '⚖️' },
   analiz: { path: '/analiz', label: 'Analiz', ico: '📊' },
   profil: { path: '/profil', label: 'Profil', ico: '👤' },
+  yonetim: { path: '/yonetim', label: 'Yönetim', ico: '🛡️' },
 };
 const NAV = ['panel', 'kalori', 'menuler', 'vucut', 'analiz'].map((k) => NAV_ITEMS[k]);
 // mobilde Kalori ortadaki büyük düğme; Profil'e sağ üstteki yuvarlak simgeden girilir
@@ -27,6 +29,7 @@ const ROUTES = {
   '/panel': { page: dashboardPage, title: 'Panel' },
   '/ekle': { page: mealsPage, title: 'Kalori' },
   '/menuler': { page: menusPage, title: 'Menülerim' },
+  '/yonetim': { page: adminPage, title: 'Yönetim' },
   '/vucut': { page: bodyPage, title: 'Vücut Ölçümleri' },
   '/analiz': { page: analyticsPage, title: 'Analizler' },
   '/profil': { page: profilePage, title: 'Profil' },
@@ -61,12 +64,13 @@ function renderChrome(path) {
     class: [path === item.path ? 'active' : '', mobile && item.fab ? 'fab' : ''].join(' ').trim() || null,
     'aria-current': path === item.path ? 'page' : null,
   }, h('span', { class: 'ico', 'aria-hidden': 'true' }, mobile && item.fab ? '+' : item.ico), h('span', {}, mobile ? (item.short || item.label) : item.label));
-  nav.replaceChildren(...NAV.map((i) => link(i, false)));
+  nav.replaceChildren(...[...NAV, ...(state.user.is_admin ? [NAV_ITEMS.yonetim] : [])].map((i) => link(i, false)));
   bottom.replaceChildren(...MOBILE_NAV.map((i) => link(i, true)));
   bottom.classList.remove('hidden');
-  right.replaceChildren(h('a', { class: 'user-chip', href: '#/profil', title: 'Profil ve ayarlar' },
+  right.replaceChildren(h('a', { class: 'user-chip', href: '#/profil', title: `Profil ve ayarlar${state.user.member_no ? ` · Üye ${memberNo(state.user.member_no)}` : ''}` },
     h('span', { class: 'avatar' }, initials(state.user.name)),
-    h('span', { class: 'user-name' }, state.user.name)));
+    h('span', { class: 'user-name' }, state.user.name),
+    state.loginRequired && state.user.member_no ? h('span', { class: 'member-no' }, memberNo(state.user.member_no)) : null));
 }
 
 async function render() {

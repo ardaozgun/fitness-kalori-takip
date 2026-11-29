@@ -1,0 +1,221 @@
+/**
+ * Yönetim paneli (yalnızca site yöneticisi): tüm üyeler ve her üyenin verileri. Salt okunur.
+ */
+import { api } from '../api.js';
+import {
+  h, mount, MEALS, todayStr, addDays, fmt0, fmt1, fmtShortDate, fmtFullDate, relativeDay, stat, alertBox, loading,
+  memberNo, errorToast, progressBar,
+} from '../ui.js';
+
+const GOALS = { lose: 'Kilo vermek', maintain: 'Kiloyu korumak', gain: 'Kilo almak' };
+const GENDERS = { male: 'Erkek', female: 'Kadın' };
+const ACTIVITY = { sedentary: 'Hareketsiz', light: 'Az hareketli', moderate: 'Orta hareketli', active: 'Çok hareketli', very_active: 'Aşırı hareketli' };
+const INSIGHT_ICON = { good: '✅', warn: '⚠️', info: '💡' };
+const SOURCE_ICON = { photo: '📷', ai_text: '🤖', manual: '' };
+const dateTime = new Intl.DateTimeFormat('tr-TR', { day: 'numeric', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit' });
+const fmtDateTime = (iso) => (iso ? dateTime.format(new Date(iso)) : '—');
+const weekdayShort = new Intl.DateTimeFormat('tr-TR', { weekday: 'short', timeZone: 'UTC' });
+
+export async function render(root, ctx) {
+  if (!ctx.user.is_admin) {
+    mount(root, h('div', { class: 'card empty' }, h('div', { class: 'big' }, '🔒'), 'Bu sayfa yalnızca site yöneticisine açık.'));
+    return undefined;
+  }
+  const id = Number(ctx.params.uye);
+  if (id) return renderMember(root, ctx, id);
+  return renderList(root, ctx);
+}
+
+/* ─────────────────────────── Üye listesi ─────────────────────────── */
+
+async function renderList(root, ctx) {
+  mount(root, loading('Üyeler yükleniyor…'));
+  const data = await api(`/admin/users?today=${todayStr()}`);
+  const t = data.totals;
+  const search = h('input', { type: 'search', placeholder: 'Ad, e-posta ya da numara ile ara…', autocomplete: 'off', 'aria-label': 'Üye ara' });
+  const tbody = h('tbody');
+
+  function draw() {
+    const q = search.value.trim().toLocaleLowerCase('tr').replace(/^#/, '');
+    const rows = data.users.filter((u) => !q
+      || u.name.toLocaleLowerCase('tr').includes(q)
+      || u.email.toLowerCase().includes(q)
+      || String(u.member_no).padStart(3, '0').includes(q));
+    tbody.replaceChildren(...(rows.length ? rows.map((u) => h('tr', {
+      class: 'clickable', tabindex: '0',
+      onclick: () => ctx.navigate(`/yonetim?uye=${u.id}`),
+      onkeydown: (e) => { if (e.key === 'Enter') ctx.navigate(`/yonetim?uye=${u.id}`); },
+    },
+    h('td', { class: 'num' }, h('b', {}, memberNo(u.member_no))),
+    h('td', {}, u.local ? 'Girişsiz mod kullanıcısı' : u.name, u.is_admin ? h('span', { class: 'badge info', style: { marginLeft: '6px' } }, 'Yönetici') : null),
+    h('td', {}, u.local ? '—' : u.email),
+    h('td', {}, fmtDateTime(u.created_at)),
+    h('td', {}, u.last_entry_date ? relativeDay(u.last_entry_date) : '—'),
+    h('td', { class: 'num' }, fmt0(u.logged_days)),
+    h('td', { class: 'num' }, fmt0(u.entry_count)),
+    h('td', { class: 'num' }, u.last_weight_kg ? `${fmt1(u.last_weight_kg)} kg` : '—'),
+    h('td', {}, [GENDERS[u.gender], u.age ? `${u.age} yaş` : null, u.height_cm ? `${fmt0(u.height_cm)} cm` : null].filter(Boolean).join(' · ') || '—'),
+    h('td', {}, GOALS[u.goal] || '—', u.target_weight_kg ? ` (${fmt1(u.target_weight_kg)} kg)` : ''),
+    h('td', {}, h('span', { class: 'link' }, 'Görüntüle →'))))
+      : [h('tr', {}, h('td', { colspan: '11', class: 'muted' }, 'Eşleşen üye yok.'))]));
+  }
+  search.addEventListener('input', draw);
+  draw();
+
+  mount(root,
+    h('div', { class: 'page-head' },
+      h('div', {}, h('h1', {}, '🛡️ Yönetim'), h('p', { class: 'muted' }, 'Tüm üyeler ve verileri. Bu sayfayı yalnızca sen görebilirsin.'))),
+    h('div', { class: 'stack' },
+      h('div', { class: 'card' },
+        h('div', { class: 'stat-tiles' },
+          stat('Toplam üye', fmt0(t.users)),
+          stat('Son 7 günde aktif', fmt0(t.active_7d), null, 'Yemek kaydı giren üye'),
+          stat('Toplam yemek kaydı', fmt0(t.entries)),
+          stat('Kayıtlı menü', fmt0(t.menus)),
+          stat('Vücut ölçümü', fmt0(t.body)))),
+      h('div', { class: 'card' },
+        h('div', { class: 'card-head' }, h('h2', {}, 'Üyeler'), h('span', { class: 'sub' }, 'Bir üyeye tıkla, tüm verilerini gör')),
+        search,
+        h('div', { class: 'table-wrap', style: { marginTop: '12px' } },
+          h('table', { class: 'admin-table' },
+            h('thead', {}, h('tr', {},
+              ...['No', 'Ad', 'E-posta', 'Kayıt tarihi', 'Son kayıt', 'Kayıtlı gün', 'Yemek kaydı', 'Son kilo', 'Bilgiler', 'Hedef', ''].map((x) => h('th', {}, x)))),
+            tbody)))));
+  setTimeout(() => search.focus(), 0);
+  return undefined;
+}
+
+/* ─────────────────────────── Üye ayrıntısı ─────────────────────────── */
+
+async function renderMember(root, ctx, id) {
+  mount(root, loading('Üye bilgileri yükleniyor…'));
+  const today = todayStr();
+  let data;
+  try {
+    data = await api(`/admin/users/${id}?today=${today}`);
+  } catch (err) {
+    mount(root, h('a', { href: '#/yonetim' }, '← Tüm üyeler'), alertBox('danger', '⚠️', err.message));
+    return undefined;
+  }
+  const { user, profile: p, targets: t, body, menus, custom_foods: customFoods, analytics: a } = data;
+
+  /* ── profil ── */
+  const profileCard = h('div', { class: 'card' },
+    h('div', { class: 'card-head' }, h('h2', {}, 'Profil ve hedefler'), p.updated_at ? h('span', { class: 'sub' }, `Güncelleme: ${fmtDateTime(p.updated_at)}`) : null),
+    h('div', { class: 'stat-tiles' },
+      stat('Cinsiyet', GENDERS[p.gender] || '—'),
+      stat('Yaş', fmt0(t.age)),
+      stat('Boy', p.height_cm ? fmt0(p.height_cm) : '—', p.height_cm ? 'cm' : null),
+      stat('Güncel kilo', fmt1(t.weight_kg), t.weight_kg ? 'kg' : null),
+      stat('Yağ oranı', t.body_fat_pct ? `%${fmt1(t.body_fat_pct)}` : '—', null, t.body_fat_category),
+      stat('VKİ', fmt1(t.bmi), null, t.bmi_category),
+      stat('Hedef', GOALS[p.goal] || '—', null, p.target_weight_kg ? `Hedef kilo ${fmt1(p.target_weight_kg)} kg` : null),
+      stat('Aktivite', ACTIVITY[p.activity_level] || '—'),
+      stat('Kalori hedefi', fmt0(t.calorie_goal), 'kcal', t.calorie_goal_is_custom ? 'Elle belirlenmiş' : 'Otomatik'),
+      stat('BMR / TDEE', t.bmr ? `${fmt0(t.bmr)} / ${fmt0(t.tdee)}` : '—', t.bmr ? 'kcal' : null),
+      stat('Makro hedefi', `${fmt0(t.protein_g)} / ${fmt0(t.carbs_g)} / ${fmt0(t.fat_g)}`, 'g', 'Protein / Karb. / Yağ')));
+
+  /* ── 30 gün özeti ── */
+  const w = a.weight;
+  const summaryCard = h('div', { class: 'card' },
+    h('div', { class: 'card-head' }, h('h2', {}, 'Son 30 gün'), h('span', { class: 'sub' }, `${fmtShortDate(a.range.start)} – ${fmtShortDate(a.range.end)}`)),
+    h('div', { class: 'stat-tiles' },
+      stat('Kayıtlı gün', `${a.logged_days}/30`, null, a.streak ? `🔥 ${a.streak} günlük seri` : null),
+      stat('Ortalama kalori', fmt0(a.averages?.kcal), a.averages ? 'kcal/gün' : null),
+      stat('Ortalama protein', fmt0(a.averages?.protein), a.averages ? 'g/gün' : null),
+      stat('Hedefte geçen gün', a.logged_days ? `%${Math.round((a.adherence.on_target / a.logged_days) * 100)}` : '—'),
+      stat('Kilo değişimi', w ? `${w.change > 0 ? '+' : ''}${fmt1(w.change)}` : '—', w ? 'kg' : null, w ? `${fmt1(w.start)} → ${fmt1(w.current)} kg` : null),
+      stat('Haftalık hız', w?.weekly_rate != null ? `${w.weekly_rate > 0 ? '+' : ''}${fmt1(w.weekly_rate)}` : '—', w?.weekly_rate != null ? 'kg/hafta' : null)),
+    a.top_foods.length ? h('p', { class: 'small muted', style: { marginTop: '12px' } },
+      'En çok kalori: ', a.top_foods.map((f) => `${f.name} (${fmt0(f.kcal)} kcal)`).join(', ')) : null,
+    a.insights.length ? h('div', { class: 'insights', style: { marginTop: '12px' } },
+      a.insights.map((i) => alertBox(i.type === 'warn' ? 'warn' : i.type === 'good' ? 'good' : 'info', INSIGHT_ICON[i.type], i.text))) : null);
+
+  /* ── günlük (tarih tarih) ── */
+  let date = today;
+  const dayCard = h('div', { class: 'card' });
+  async function drawDay() {
+    dayCard.replaceChildren(loading('Gün yükleniyor…'));
+    try {
+      const [day, strip] = await Promise.all([
+        api(`/admin/users/${id}/day?date=${date}`),
+        api(`/admin/users/${id}/days?end=${date >= addDays(today, -13) ? today : [addDays(date, 6), today].sort()[0]}&days=14`),
+      ]);
+      const photos = new Map(day.photos.map((ph) => [ph.id, ph.data_url]));
+      const go = (d) => { if (d && d <= today) { date = d; drawDay(); } };
+      dayCard.replaceChildren(
+        h('div', { class: 'card-head' }, h('h2', {}, 'Yedikleri'), h('span', { class: 'sub' }, `${relativeDay(date)} · ${fmtFullDate(date)}`)),
+        h('div', { class: 'date-nav' },
+          h('button', { class: 'btn btn-icon', type: 'button', 'aria-label': 'Önceki gün', onclick: () => go(addDays(date, -1)) }, '‹'),
+          h('input', { type: 'date', value: date, max: today, 'aria-label': 'Tarih seç', onchange: (e) => go(e.target.value) }),
+          h('button', { class: 'btn btn-icon', type: 'button', 'aria-label': 'Sonraki gün', disabled: date >= today, onclick: () => go(addDays(date, 1)) }, '›')),
+        h('div', { class: 'day-strip' }, strip.days.map((d) => h('button', {
+          type: 'button', class: `day-chip${d.date === date ? ' active' : ''}`, onclick: () => go(d.date),
+        },
+        h('span', { class: 'wd' }, d.date === today ? 'Bugün' : weekdayShort.format(new Date(`${d.date}T00:00:00Z`))),
+        h('span', { class: 'dm' }, fmtShortDate(d.date)),
+        h('span', { class: 'kc' }, d.count ? fmt0(d.kcal) : '—')))),
+        h('div', { style: { margin: '14px 0 6px' } },
+          h('b', {}, `${fmt0(day.totals.kcal)} / ${fmt0(day.targets.calorie_goal)} kcal`),
+          h('span', { class: 'small muted' }, ` · P ${fmt0(day.totals.protein_g)} g · K ${fmt0(day.totals.carbs_g)} g · Y ${fmt0(day.totals.fat_g)} g`)),
+        progressBar(day.totals.kcal, day.targets.calorie_goal, 'var(--brand)'),
+        ...MEALS.map((m) => {
+          const list = day.entries.filter((e) => e.meal === m.key);
+          const mealPhotos = [...new Set(list.map((e) => e.photo_id).filter(Boolean))].map((pid) => photos.get(pid)).filter(Boolean);
+          return h('div', { class: 'admin-meal' },
+            h('div', { class: 'row' }, h('b', {}, `${m.emoji} ${m.label}`), h('span', { class: 'spacer' }),
+              h('span', { class: 'num small' }, list.length ? `${fmt0(list.reduce((s, e) => s + e.kcal, 0))} kcal` : '')),
+            mealPhotos.length ? h('div', { class: 'thumbs' }, mealPhotos.map((src) => h('img', { src, alt: `${m.label} fotoğrafı` }))) : null,
+            list.length
+              ? list.map((e) => h('div', { class: 'entry' },
+                h('div', { class: 'info' },
+                  h('div', { class: 'name' }, SOURCE_ICON[e.source] ? `${SOURCE_ICON[e.source]} ` : '', e.name),
+                  h('div', { class: 'meta num' }, `${e.portion_label && !/^\d+([.,]\d+)? g$/.test(e.portion_label) ? `${e.portion_label} · ` : ''}${fmt0(e.grams)} g · P ${fmt1(e.protein_g)} · K ${fmt1(e.carbs_g)} · Y ${fmt1(e.fat_g)}`)),
+                h('span', { class: 'kcal num' }, `${fmt0(e.kcal)} kcal`)))
+              : h('p', { class: 'small muted' }, 'Kayıt yok.'));
+        }));
+    } catch (err) {
+      dayCard.replaceChildren(alertBox('danger', '⚠️', err.message));
+      errorToast(err);
+    }
+  }
+
+  /* ── ölçümler ── */
+  const bodyCard = h('div', { class: 'card' },
+    h('div', { class: 'card-head' }, h('h2', {}, 'Vücut ölçümleri'), h('span', { class: 'sub' }, `${body.length} ölçüm`)),
+    body.length ? h('div', { class: 'table-wrap' }, h('table', {},
+      h('thead', {}, h('tr', {}, ...['Tarih', 'Kilo', 'Yağ %', 'VKİ', 'Yağsız', 'Kas', 'Bel', 'Kalça', 'Boyun', 'Not'].map((x) => h('th', { class: x === 'Tarih' || x === 'Not' ? '' : 'num' }, x)))),
+      h('tbody', {}, body.slice(0, 60).map((r) => h('tr', {},
+        h('td', {}, fmtShortDate(r.date)),
+        h('td', { class: 'num' }, fmt1(r.weight_kg)),
+        h('td', { class: 'num' }, r.body_fat_pct ? fmt1(r.body_fat_pct) : r.navy_body_fat_pct ? `~${fmt1(r.navy_body_fat_pct)}` : '—'),
+        h('td', { class: 'num' }, fmt1(r.bmi)),
+        h('td', { class: 'num' }, fmt1(r.lean_mass_kg)),
+        h('td', { class: 'num' }, fmt1(r.muscle_mass_kg)),
+        h('td', { class: 'num' }, fmt1(r.waist_cm)),
+        h('td', { class: 'num' }, fmt1(r.hip_cm)),
+        h('td', { class: 'num' }, fmt1(r.neck_cm)),
+        h('td', {}, r.note || '')))))) : h('p', { class: 'small muted' }, 'Ölçüm yok.'));
+
+  /* ── menüler ve özel besinler ── */
+  const menusCard = h('div', { class: 'card' },
+    h('div', { class: 'card-head' }, h('h2', {}, 'Menüleri'), h('span', { class: 'sub' }, `${menus.length} menü`)),
+    menus.length ? h('div', { class: 'stack', style: { gap: '10px' } }, menus.map((m) => h('div', {},
+      h('b', {}, `⭐ ${m.name}`), h('span', { class: 'small muted' }, ` · ${fmt0(m.totals.kcal)} kcal · ${fmt0(m.totals.grams)} g`),
+      h('div', { class: 'small muted' }, m.items.map((i) => `${i.name} ${fmt0(i.grams)} g`).join(' · '))))) : h('p', { class: 'small muted' }, 'Menü yok.'),
+    customFoods.length ? h('div', { style: { marginTop: '14px' } },
+      h('b', {}, 'Özel besinleri'),
+      h('div', { class: 'small muted' }, customFoods.map((f) => `${f.name} (${fmt0(f.per100.kcal)} kcal/100 g)`).join(' · '))) : null);
+
+  mount(root,
+    h('a', { href: '#/yonetim', class: 'small' }, '← Tüm üyeler'),
+    h('div', { class: 'page-head', style: { marginTop: '8px' } },
+      h('div', {},
+        h('h1', {}, `${memberNo(user.member_no)} · ${user.local ? 'Girişsiz mod kullanıcısı' : user.name}`,
+          user.is_admin ? h('span', { class: 'badge info', style: { marginLeft: '8px', verticalAlign: 'middle' } }, 'Yönetici') : null),
+        h('p', { class: 'muted' }, user.local ? 'Giriş kapalıyken kullanılan ortak hesap' : user.email, ` · Kayıt: ${fmtDateTime(user.created_at)}`)),
+      h('span', { class: 'badge' }, '👁️ Salt okunur')),
+    h('div', { class: 'stack' }, profileCard, summaryCard, dayCard, bodyCard, menusCard));
+  drawDay();
+  return undefined;
+}

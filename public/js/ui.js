@@ -205,6 +205,11 @@ export function stat(label, value, unit, note, noteClass) {
     note ? h('div', { class: `note ${noteClass || ''}` }, note) : null);
 }
 
+/** Üye numarası: 1 → "#001" */
+export function memberNo(n) {
+  return n ? `#${String(n).padStart(3, '0')}` : '';
+}
+
 export function initials(name = '') {
   return name.split(/\s+/).filter(Boolean).slice(0, 2).map((p) => p[0].toLocaleUpperCase('tr')).join('') || '?';
 }

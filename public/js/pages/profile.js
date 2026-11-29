@@ -1,6 +1,6 @@
 import { api } from '../api.js';
 import {
-  h, mount, field, segmented, fmt0, fmt1, toast, errorToast, confirmDialog, parseNum, stat, alertBox, todayStr, formDialog,
+  h, mount, field, segmented, fmt0, fmt1, toast, errorToast, confirmDialog, parseNum, stat, alertBox, todayStr, formDialog, memberNo,
 } from '../ui.js';
 
 const MACRO_PRESETS = [
@@ -161,6 +161,12 @@ export async function render(root, ctx) {
       h('p', { class: 'small muted' }, 'Giriş şu an kapalı (yerel mod): bu bilgisayarda tek kullanıcı olarak çalışıyorsun ve verilerin buradaki veritabanında saklanıyor.'))
       : h('div', { class: 'card' },
       h('div', { class: 'card-head' }, h('h2', {}, 'Hesap'), h('span', { class: 'sub' }, data.user.email)),
+      h('div', { class: 'member-card' },
+        h('div', { class: 'member-big num' }, memberNo(ctx.user.member_no)),
+        h('div', {},
+          h('div', { style: { fontWeight: 700 } }, `Sitenin ${ctx.user.member_no}. üyesisin`, ctx.user.is_admin ? h('span', { class: 'badge info', style: { marginLeft: '8px' } }, '🛡️ Yönetici') : null),
+          h('div', { class: 'small muted' }, 'Üye numaran kayıt sırana göre verilir ve değişmez.'))),
+      ctx.user.is_admin ? h('a', { class: 'btn btn-primary', href: '#/yonetim', style: { marginBottom: '12px' } }, '🛡️ Yönetim paneli: tüm üyeler') : null,
       h('div', { class: 'row' },
         h('button', { class: 'btn', type: 'button', onclick: changePassword }, '🔑 Şifre değiştir'),
         h('button', { class: 'btn', type: 'button', onclick: () => ctx.logout().catch(errorToast) }, '↩ Çıkış yap'),

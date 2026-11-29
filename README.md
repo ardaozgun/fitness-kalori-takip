@@ -14,7 +14,9 @@ Kalori, makro, kilo ve vücut yağ oranı takip uygulaması. Her kullanıcı ken
   - 🧩 düğmesiyle menüyü malzemelerine ayırıp o günkü miktarları tek tek düzeltebilirsin.
   - Ekleme listesini **⭐ Menü olarak kaydet** ile doğrudan menüye çevirebilirsin.
   - Menünün adını yazarak da ekleyebilirsin ("1 porsiyon yulaflı kahvaltı").
-- Kayıtları düzenleyebilir, silebilir, başka bir bölüme veya güne taşıyabilirsin. Fotoğrafla eklenen öğünlerin fotoğrafı bölümde görünür.
+- Kayıtları düzenleyebilir, silebilir, başka bir bölüme veya güne taşıyabilirsin.
+- **Üye numarası:** her üye kayıt sırasına göre kalıcı bir numara alır (#001, #002…). Silinen üyenin numarası başkasına verilmez. Numara profilde ve sağ üstte görünür.
+- **Yönetim paneli (yalnızca yönetici):** varsayılan olarak **#001** numaralı üye yöneticidir. Yönetici tüm üyelerin listesini ve her üyenin verilerini **salt okunur** olarak görür: profil, hedefler, gün gün yedikleri ve fotoğrafları, vücut ölçümleri, menüleri ve 30 günlük özeti. Şifreler hiçbir zaman gösterilmez. Kayıt formunda kullanıcıya bu durum açıkça yazılır. Yöneticiyi e-postayla belirlemek için `ADMIN_EMAILS=ornek@mail.com` ayarlanabilir; virgülle birden fazla adres yazılabilir. Fotoğrafla eklenen öğünlerin fotoğrafı bölümde görünür.
 - **Vücut ölçümleri:** kilo, yağ oranı, kas kütlesi, su oranı, bel, kalça, boyun, göğüs, kol ve bacak ölçüleri. Bel, boyun ve kalça ölçülerinden **US Navy yöntemiyle yağ oranı** hesaplanır. Ayrıca VKİ, yağsız kütle, yağ kütlesi, FFMI, bel/boy oranı ve ideal kilo aralığı gösterilir.
 - **Kişisel hedefler:** BMR (Mifflin-St Jeor; yağ oranı biliniyorsa Katch-McArdle), aktiviteye göre günlük harcama (TDEE), kilo verme/alma hızına göre kalori hedefi (güvenli alt sınırla birlikte), makro, lif ve su hedefleri.
 - **Detaylı analizler (7 gün / 30 gün / 3 ay / 1 yıl):**
@@ -91,6 +93,7 @@ Vercel'de yayınladıysan telefondan `https://<proje-adın>.vercel.app` adresine
 | `POSTGRES_URL` | — | Vercel'in Supabase entegrasyonunun eklediği adres (otomatik tanınır) |
 | `TURSO_DATABASE_URL` / `TURSO_AUTH_TOKEN` | — | Supabase yerine Turso kullanılacaksa |
 | `ANTHROPIC_API_KEY` | — | Fotoğraf analizi ve yapay zeka yedeği için |
+| `ADMIN_EMAILS` | — | Yönetici e-posta(ları), virgülle ayrılır. Boşsa #001 numaralı üye yöneticidir |
 | `LOGIN_REQUIRED` | `true` | `false` yapılırsa giriş sayfası kapanır, herkes tek bir ortak kullanıcıyla çalışır |
 | `PORT` | `3000` | Sunucu portu (yalnızca yerel) |
 | `DB_FILE` | `data/kalori.db` | Bulut veritabanı tanımlı değilken kullanılan yerel SQLite dosyası |

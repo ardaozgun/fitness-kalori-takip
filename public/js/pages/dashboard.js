@@ -1,6 +1,6 @@
 import { api } from '../api.js';
 import {
-  h, s, mount, fmt0, fmt1, signed, todayStr, relativeDay, MEALS, progressBar, stat, alertBox, fmtShortDate, addDays, fmtLongDate,
+  h, s, mount, fmt0, fmt1, signed, todayStr, relativeDay, MEALS, progressBar, stat, alertBox, fmtShortDate, addDays, fmtLongDate, memberNo,
 } from '../ui.js';
 import { makeChart, axes, colors, referenceLine, chartsAvailable } from '../charts.js';
 
@@ -118,7 +118,9 @@ export async function render(root, ctx) {
 
   mount(root,
     h('div', { class: 'page-head' },
-      h('div', {}, h('h1', {}, `Merhaba, ${ctx.user.name.split(' ')[0]} 👋`), h('p', { class: 'muted' }, fmtLongDate(today)))),
+      h('div', {}, h('h1', {}, `Merhaba, ${ctx.user.name.split(' ')[0]} 👋`),
+        h('p', { class: 'muted' }, fmtLongDate(today), ctx.loginRequired && ctx.user.member_no ? ` · Üye ${memberNo(ctx.user.member_no)}` : '')),
+      ctx.user.is_admin ? h('a', { class: 'btn btn-sm', href: '#/yonetim' }, '🛡️ Yönetim') : null),
     h('div', { class: 'stack' },
       missing,
       h('div', { class: 'grid grid-2' }, calorieCard, macroCard),

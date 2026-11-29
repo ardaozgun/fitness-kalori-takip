@@ -8,7 +8,7 @@ import {
 import { FOODS, FOOD_BY_KEY } from './foods-data.js';
 import { searchFoods } from './fuzzy.js';
 import { parseMealText } from './parser.js';
-import { computeTargets, navyBodyFat, bmi, round, ACTIVITY_LEVELS } from './nutrition.js';
+import { computeTargets, navyBodyFat, bmi, round, ageFrom, ACTIVITY_LEVELS } from './nutrition.js';
 import { buildAnalytics, latestBody, getProfile, addDays } from './analytics.js';
 import { AIError, sanitizePer100 } from './ai.js';
 
@@ -171,7 +171,10 @@ export const LOCAL_USER_EMAIL = 'yerel@kalori.local';
  *   başarısız olduğunda bir sonraki istekte yeniden denenir (sunucusuz ortamda geçici hatalara karşı).
  *   loginRequired: false ise giriş istenmez; tüm istekler tek bir yerel kullanıcıya ait olur.
  */
-export function createApp({ app = express(), db: dbSource, ai, loginRequired = true }) {
+export function createApp({ app = express(), db: dbSource, ai, loginRequired = true, adminEmails = [] }) {
+  const ADMIN_EMAILS = adminEmails.map((e) => String(e).trim().toLowerCase()).filter(Boolean);
+  /** Yönetici: ADMIN_EMAILS tanımlıysa o e-postalar, değilse 1 numaralı üye (#001). Girişsiz modda kimse. */
+  const isAdminUser = (u) => loginRequired && Boolean(u) && (ADMIN_EMAILS.length ? ADMIN_EMAILS.includes(String(u.email).toLowerCase()) : u.member_no === 1);
   let db = null;
   let pending = null;
   function dbReady() {
@@ -226,21 +229,43 @@ export function createApp({ app = express(), db: dbSource, ai, loginRequired = t
   });
   app.use('/api', sessionMiddleware(() => db));
 
+  class EmailTakenError extends HttpError {
+    constructor() {
+      super(409, 'Bu e-posta ile zaten bir hesap var. Giriş yapmayı deneyin.');
+    }
+  }
+  /** Kullanıcıyı sıradaki üye numarasıyla (#001, #002…) ekler; aynı anda iki kayıtta numara çakışırsa yeniden dener */
+  async function insertUserWithNumber(email, name, passwordHash) {
+    for (let attempt = 0; attempt < 5; attempt++) {
+      try {
+        // sayaç ve kullanıcı tek işlemde: e-posta alınmışsa sayaç da geri alınır
+        const [, created] = await db.batch([
+          ['UPDATE counters SET value = value + 1 WHERE name = ?', 'member_no'],
+          ['INSERT INTO users (email, name, password_hash, member_no) VALUES (?, ?, ?, (SELECT value FROM counters WHERE name = ?)) RETURNING id, member_no',
+            email, name, passwordHash, 'member_no'],
+          ['INSERT INTO profiles (user_id) SELECT id FROM users WHERE email = ?', email],
+        ]);
+        return created.rows[0];
+      } catch (err) {
+        if (!/unique|duplicate key/i.test(String(err.message))) throw err;
+        if (await db.get('SELECT 1 FROM users WHERE email = ?', email)) throw new EmailTakenError();
+      }
+    }
+    throw new HttpError(503, 'Kayıt şu an tamamlanamadı, lütfen tekrar deneyin.');
+  }
+
   // Giriş kapalıysa (yerel mod) oturumu olmayan her istek tek yerel kullanıcıya bağlanır
   let localUserCache = null;
   async function localUser() {
     if (localUserCache) return { ...localUserCache };
-    const find = () => db.get('SELECT id, email, name FROM users WHERE email = ?', LOCAL_USER_EMAIL);
+    const find = () => db.get('SELECT id, email, name, member_no FROM users WHERE email = ?', LOCAL_USER_EMAIL);
     let row = await find();
     if (!row) {
       try {
-        await db.batch([
-          // rastgele, kimsenin bilmediği bir şifre: bu hesapla giriş formundan oturum açılamaz
-          ['INSERT INTO users (email, name, password_hash) VALUES (?, ?, ?)', LOCAL_USER_EMAIL, 'Kullanıcı', hashPassword(crypto.randomBytes(24).toString('hex'))],
-          ['INSERT INTO profiles (user_id) SELECT id FROM users WHERE email = ?', LOCAL_USER_EMAIL],
-        ]);
+        // rastgele, kimsenin bilmediği bir şifre: bu hesapla giriş formundan oturum açılamaz
+        await insertUserWithNumber(LOCAL_USER_EMAIL, 'Kullanıcı', hashPassword(crypto.randomBytes(24).toString('hex')));
       } catch (err) {
-        if (!/UNIQUE/i.test(String(err.message))) throw err; // aynı anda iki istek oluşturduysa sorun değil
+        if (!(err instanceof EmailTakenError)) throw err; // aynı anda iki istek oluşturduysa sorun değil
       }
       row = await find();
     }
@@ -253,6 +278,10 @@ export function createApp({ app = express(), db: dbSource, ai, loginRequired = t
       next();
     });
   }
+  app.use('/api', (req, _res, next) => {
+    if (req.user) req.user.is_admin = isAdminUser(req.user);
+    next();
+  });
 
   const authLimiter = rateLimiter({ windowMs: 15 * 60_000, max: 30 });
 
@@ -267,8 +296,7 @@ export function createApp({ app = express(), db: dbSource, ai, loginRequired = t
     if (!EMAIL_RE.test(email)) throw bad('Geçerli bir e-posta adresi girin.');
     if (password.length < 6) throw bad('Şifre en az 6 karakter olmalı.');
     if (password.length > 200) throw bad('Şifre çok uzun.');
-    const taken = new HttpError(409, 'Bu e-posta ile zaten bir hesap var. Giriş yapmayı deneyin.');
-    if (await userByEmail(email)) throw taken;
+    if (await userByEmail(email)) throw new EmailTakenError();
     let userId;
     // Giriş kapalıyken (tek kullanıcı modu) girilen veriler, giriş açıldıktan sonra açılan ilk hesaba aktarılır
     const local = await db.get('SELECT id FROM users WHERE email = ?', LOCAL_USER_EMAIL);
@@ -280,21 +308,14 @@ export function createApp({ app = express(), db: dbSource, ai, loginRequired = t
       if (claimed.changes) {
         localUserCache = null;
         await createSession(db, req, res, local.id);
-        return res.status(201).json({ user: { id: local.id, email, name }, claimed_local_data: true });
+        const { member_no: memberNo } = await db.get('SELECT member_no FROM users WHERE id = ?', local.id);
+        return res.status(201).json({ user: { id: local.id, email, name, member_no: memberNo }, claimed_local_data: true });
       }
     }
-    try {
-      const [created] = await db.batch([
-        ['INSERT INTO users (email, name, password_hash) VALUES (?, ?, ?) RETURNING id', email, name, hashPassword(password)],
-        ['INSERT INTO profiles (user_id) SELECT id FROM users WHERE email = ?', email],
-      ]);
-      userId = created.rows[0].id;
-    } catch (err) {
-      if (/UNIQUE/i.test(String(err.message))) throw taken; // aynı anda iki kayıt
-      throw err;
-    }
+    const created = await insertUserWithNumber(email, name, hashPassword(password));
+    userId = created.id;
     await createSession(db, req, res, userId);
-    res.status(201).json({ user: { id: userId, email, name } });
+    res.status(201).json({ user: { id: userId, email, name, member_no: created.member_no } });
   });
 
   app.post('/api/auth/login', authLimiter, async (req, res) => {
@@ -304,7 +325,7 @@ export function createApp({ app = express(), db: dbSource, ai, loginRequired = t
     const ok = verifyPassword(password, user ? user.password_hash : DUMMY_HASH);
     if (!user || !ok) throw new HttpError(401, 'E-posta veya şifre hatalı.');
     await createSession(db, req, res, user.id);
-    res.json({ user: { id: user.id, email: user.email, name: user.name } });
+    res.json({ user: { id: user.id, email: user.email, name: user.name, member_no: user.member_no } });
   });
 
   app.post('/api/auth/logout', async (req, res) => {
@@ -657,23 +678,27 @@ export function createApp({ app = express(), db: dbSource, ai, loginRequired = t
   }
 
   // Gün şeridi için: son N günün toplam kalorisi
-  app.get('/api/entries/days', async (req, res) => {
-    const end = isDate(req.query.end) ? req.query.end : todayLocal();
-    const days = Math.min(Math.max(Number(req.query.days) || 14, 1), 62);
+  async function daysSummary(userId, query) {
+    const end = isDate(query.end) ? query.end : todayLocal();
+    const days = Math.min(Math.max(Number(query.days) || 14, 1), 62);
     const start = addDays(end, -(days - 1));
     const [rows, targets] = await Promise.all([
-      db.all('SELECT date, SUM(kcal) kcal, COUNT(*) n FROM entries WHERE user_id = ? AND date BETWEEN ? AND ? GROUP BY date', req.user.id, start, end),
-      targetsFor(req.user.id, end),
+      db.all('SELECT date, SUM(kcal) kcal, COUNT(*) n FROM entries WHERE user_id = ? AND date BETWEEN ? AND ? GROUP BY date', userId, start, end),
+      targetsFor(userId, end),
     ]);
     const byDate = new Map(rows.map((r) => [r.date, r]));
-    res.json({
+    return {
       calorie_goal: targets.calorie_goal,
       days: Array.from({ length: days }, (_, i) => {
         const date = addDays(start, i);
         const r = byDate.get(date);
         return { date, kcal: round(r?.kcal || 0), count: r?.n || 0 };
       }),
-    });
+    };
+  }
+
+  app.get('/api/entries/days', async (req, res) => {
+    res.json(await daysSummary(req.user.id, req.query));
   });
 
   app.get('/api/entries', async (req, res) => {
@@ -829,6 +854,89 @@ export function createApp({ app = express(), db: dbSource, ai, loginRequired = t
     const days = [7, 14, 30, 90, 180, 365].includes(Number(req.query.days)) ? Number(req.query.days) : 30;
     const end = isDate(req.query.end) ? req.query.end : todayLocal();
     res.json(await buildAnalytics(db, req.user.id, { days, end }));
+  });
+
+  // ── Yönetim (yalnızca site yöneticisi; salt okunur) ────────────────
+  const requireAdmin = (req, _res, next) => next(req.user?.is_admin ? undefined : new HttpError(403, 'Bu sayfa yalnızca site yöneticisine açık.'));
+  const isoTime = (v) => {
+    if (v instanceof Date) return v.toISOString();
+    if (typeof v === 'string' && /^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}$/.test(v)) return `${v.replace(' ', 'T')}Z`; // SQLite UTC
+    return v ?? null;
+  };
+  async function adminTarget(req) {
+    const u = await db.get('SELECT id, member_no, name, email, created_at FROM users WHERE id = ?', Number(req.params.id));
+    if (!u) throw new HttpError(404, 'Üye bulunamadı.');
+    return { ...u, created_at: isoTime(u.created_at), is_admin: isAdminUser(u), local: u.email === LOCAL_USER_EMAIL };
+  }
+
+  app.get('/api/admin/users', requireAdmin, async (req, res) => {
+    const today = isDate(req.query.today) ? req.query.today : todayLocal();
+    const [users, totals, active] = await Promise.all([
+      db.all(`
+        SELECT u.id, u.member_no, u.name, u.email, u.created_at,
+          p.gender, p.birth_date, p.height_cm, p.goal, p.target_weight_kg,
+          (SELECT COUNT(*) FROM entries e WHERE e.user_id = u.id) AS entry_count,
+          (SELECT COUNT(DISTINCT e.date) FROM entries e WHERE e.user_id = u.id) AS logged_days,
+          (SELECT MAX(e.date) FROM entries e WHERE e.user_id = u.id) AS last_entry_date,
+          (SELECT b.weight_kg FROM body_metrics b WHERE b.user_id = u.id AND b.weight_kg IS NOT NULL ORDER BY b.date DESC LIMIT 1) AS last_weight_kg,
+          (SELECT COUNT(*) FROM saved_menus m WHERE m.user_id = u.id) AS menu_count
+        FROM users u LEFT JOIN profiles p ON p.user_id = u.id
+        ORDER BY u.member_no`),
+      db.get('SELECT (SELECT COUNT(*) FROM entries) AS entries, (SELECT COUNT(*) FROM saved_menus) AS menus, (SELECT COUNT(*) FROM body_metrics) AS body'),
+      db.get('SELECT COUNT(DISTINCT user_id) AS n FROM entries WHERE date >= ?', addDays(today, -6)),
+    ]);
+    res.json({
+      totals: { users: users.length, active_7d: active?.n || 0, entries: totals?.entries || 0, menus: totals?.menus || 0, body: totals?.body || 0 },
+      users: users.map((u) => ({
+        ...u,
+        created_at: isoTime(u.created_at),
+        age: ageFrom(u.birth_date),
+        is_admin: isAdminUser(u),
+        local: u.email === LOCAL_USER_EMAIL,
+      })),
+    });
+  });
+
+  app.get('/api/admin/users/:id', requireAdmin, async (req, res) => {
+    const user = await adminTarget(req);
+    const today = isDate(req.query.today) ? req.query.today : todayLocal();
+    const [profile, targets, body, foods, analytics] = await Promise.all([
+      getProfile(db, user.id),
+      targetsFor(user.id),
+      db.all('SELECT * FROM body_metrics WHERE user_id = ? ORDER BY date DESC LIMIT 365', user.id),
+      loadUserFoods(user.id),
+      buildAnalytics(db, user.id, { days: 30, end: today }),
+    ]);
+    res.json({
+      user,
+      profile: { ...profile, updated_at: isoTime(profile.updated_at) },
+      targets,
+      body: body.map((r) => ({ ...bodyOut(r, profile), created_at: isoTime(r.created_at) })),
+      menus: foods.menus,
+      custom_foods: foods.custom,
+      analytics: {
+        range: analytics.range,
+        averages: analytics.averages,
+        logged_days: analytics.logged_days,
+        streak: analytics.streak,
+        adherence: analytics.adherence,
+        macro_split: analytics.macro_split,
+        weight: analytics.weight,
+        top_foods: analytics.top_foods.slice(0, 5),
+        insights: analytics.insights,
+      },
+    });
+  });
+
+  app.get('/api/admin/users/:id/day', requireAdmin, async (req, res) => {
+    const user = await adminTarget(req);
+    const date = isDate(req.query.date) ? req.query.date : todayLocal();
+    res.json(await dayPayload(user.id, date));
+  });
+
+  app.get('/api/admin/users/:id/days', requireAdmin, async (req, res) => {
+    const user = await adminTarget(req);
+    res.json(await daysSummary(user.id, req.query));
   });
 
   app.use('/api', (_req, _res, next) => next(new HttpError(404, 'Bulunamadı.')));
