@@ -129,18 +129,23 @@ export function registerTrackingRoutes(app, h) {
     return { date, pose, note: str(b?.note ?? '', 'Not', { max: 300 }) || null };
   };
 
-  app.post('/api/progress-photos', async (req, res) => {
-    const meta = cleanMeta(req.body);
-    const image = checkImage(req.body?.image, 'Fotoğraf', MAX_IMAGE_BYTES);
-    const thumb = checkImage(req.body?.thumb, 'Küçük önizleme', MAX_THUMB_BYTES);
-    const count = await db().get('SELECT COUNT(*) AS n FROM progress_photos WHERE user_id = ?', req.user.id);
+  /** Form fotoğrafı ekler (uygulama ve Telegram botu ortak) */
+  async function addPhoto(userId, body) {
+    const meta = cleanMeta(body);
+    const image = checkImage(body?.image, 'Fotoğraf', MAX_IMAGE_BYTES);
+    const thumb = checkImage(body?.thumb, 'Küçük önizleme', MAX_THUMB_BYTES);
+    const count = await db().get('SELECT COUNT(*) AS n FROM progress_photos WHERE user_id = ?', userId);
     if (Number(count?.n || 0) >= MAX_PHOTOS) throw bad(`En fazla ${MAX_PHOTOS} form fotoğrafı saklanabilir; eskilerden bazılarını sil.`);
-    const weight = await latestWeight(req.user.id, meta.date);
+    const weight = await latestWeight(userId, meta.date);
     const row = await db().get(
       'INSERT INTO progress_photos (user_id, date, pose, note, weight_kg, image, thumb) VALUES (?, ?, ?, ?, ?, ?, ?) RETURNING id, date, pose, note, weight_kg, thumb, created_at',
-      req.user.id, meta.date, meta.pose, meta.note, weight, image, thumb,
+      userId, meta.date, meta.pose, meta.note, weight, image, thumb,
     );
-    res.status(201).json({ photo: photoOut(row) });
+    return photoOut(row);
+  }
+
+  app.post('/api/progress-photos', async (req, res) => {
+    res.status(201).json({ photo: await addPhoto(req.user.id, req.body) });
   });
 
   app.patch('/api/progress-photos/:id', async (req, res) => {
@@ -169,7 +174,7 @@ export function registerTrackingRoutes(app, h) {
     return { steps: { goal: s.goal, avg_7: s.avg_7, days: s.days }, progress_photo_count: Number(photos?.n || 0) };
   }
 
-  return { stepsSummary, adminTracking };
+  return { stepsSummary, adminTracking, addPhoto };
 }
 
 export const trackingCleanupStatements = (id) => [

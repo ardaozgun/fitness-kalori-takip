@@ -10,6 +10,7 @@ const FEATURES = [
   ['utensils', 'Yemek ve menüler', '"50 gr yulaf, 1 muz" yaz ya da kayıtlı menüne dokun; öğünü seç, eklensin.'],
   ['flame', 'Bugünkü kalorim', 'O gün aldığın kalori, kalan, makrolar ve öğün öğün yediklerin.'],
   ['scale', 'Günlük kilo', '/kilo 82,4 ya da ⚖️ Kilo düğmesi.'],
+  ['camera', 'Form fotoğrafı', 'Bota fotoğraf at, pozunu seç; Form fotoğrafları\'na kaydedilir.'],
 ];
 
 export function telegramSoonDialog() {

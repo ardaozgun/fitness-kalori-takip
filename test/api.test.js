@@ -1432,7 +1432,7 @@ test('Telegram: kilo, yemek (dönem başlatma ve öğün seçimi), menülerim ve
     const token = /start=([A-Za-z0-9_-]+)/.exec((await api('/telegram/link', { method: 'POST' })).data.url)[1];
     await hook(`/start ${token}`);
     const kb = lastSend().reply_markup.keyboard.flat().map((b) => b.text);
-    assert.deepEqual(kb, ['📋 Bugünkü programım', '🔥 Bugünkü kalorim', '🍽️ Yemek ekle', '⭐ Menülerim', '⚖️ Kilo', '👣 Adım', '❓ Yardım']);
+    assert.deepEqual(kb, ['📋 Bugünkü programım', '🔥 Bugünkü kalorim', '🍽️ Yemek ekle', '⭐ Menülerim', '⚖️ Kilo', '👣 Adım', '📸 Form fotoğrafı', '❓ Yardım']);
     await hook('🔥 Bugünkü kalorim');
     assert.match(lastSend().text, /Bugün henüz bir şey eklemedin/);
     assert.match(lastSend().text, /Kalori dönemin kapalı/);
@@ -1555,8 +1555,93 @@ test('Telegram: kilo, yemek (dönem başlatma ve öğün seçimi), menülerim ve
     const wh = sent.filter((m) => m.method === 'setWebhook').at(-1);
     assert.ok(wh.allowed_updates.includes('callback_query'));
     const cmds = sent.filter((m) => m.method === 'setMyCommands').at(-1).commands.map((c) => c.command);
-    assert.deepEqual(cmds, ['program', 'kalori', 'yemek', 'menuler', 'kilo', 'adim', 'yardim', 'durdur', 'baslat']);
+    assert.deepEqual(cmds, ['program', 'kalori', 'yemek', 'menuler', 'kilo', 'adim', 'foto', 'yardim', 'durdur', 'baslat']);
     void now;
+  } finally {
+    s.close();
+  }
+});
+
+test('Telegram: fotoğraf gönderince poz sorar ve Form fotoğrafları\'na kaydeder', async () => {
+  const sent = [];
+  let mid = 9000;
+  const fakeTg = {
+    enabled: true,
+    async call(method, payload = {}) {
+      sent.push({ method, ...payload });
+      if (method === 'getMe') return { username: 'FitTestBot' };
+      if (method === 'sendMessage') return { message_id: ++mid };
+      return true;
+    },
+    async downloadFile(fileId) {
+      return Buffer.from(`jpeg-${fileId}`);
+    },
+  };
+  const now = Date.now();
+  const trToday = new Intl.DateTimeFormat('en-CA', { timeZone: 'Europe/Istanbul', year: 'numeric', month: '2-digit', day: '2-digit' }).format(new Date(now));
+  const { s, root } = await adminServer({ clock: () => now, telegram: fakeTg, telegramConfig: { token: 't', webhookSecret: 'kanca3', timeZone: 'Europe/Istanbul' } });
+  const post = (body) => fetch(`${root()}/api/telegram/webhook`, {
+    method: 'POST', headers: { 'Content-Type': 'application/json', 'x-telegram-bot-api-secret-token': 'kanca3' }, body: JSON.stringify(body),
+  });
+  const photoMsg = (extra = {}, chat = 888) => post({
+    message: {
+      message_id: 3, date: Math.floor(now / 1000), chat: { id: chat, type: 'private' }, from: { id: chat },
+      photo: [{ file_id: 'kucuk', width: 90, height: 120, file_size: 1500 }, { file_id: 'orta', width: 320, height: 427, file_size: 21000 }, { file_id: 'buyuk', width: 1280, height: 1707, file_size: 240000 }],
+      ...extra,
+    },
+  });
+  const tap = (data) => post({ callback_query: { id: 'c1', from: { id: 888 }, message: { message_id: 55, chat: { id: 888, type: 'private' } }, data } });
+  const lastSend = () => sent.filter((m) => m.method === 'sendMessage').at(-1);
+  const lastEdit = () => sent.filter((m) => m.method === 'editMessageText').at(-1);
+  try {
+    const api = client(root);
+    const other = client(root);
+    await reg(api, 'Fotoğrafçı', 'fotografci@test.com');
+    await reg(other, 'Başka', 'baska-foto@test.com');
+    await photoMsg(); // bağlanmamış sohbet
+    assert.match(lastSend().text, /Telegram'ı bağla/);
+    const token = /start=([A-Za-z0-9_-]+)/.exec((await api('/telegram/link', { method: 'POST' })).data.url)[1];
+    await post({ message: { message_id: 1, chat: { id: 888, type: 'private' }, from: { id: 888 }, text: `/start ${token}` } });
+    assert.ok(lastSend().reply_markup.keyboard.flat().some((b) => b.text === '📸 Form fotoğrafı'));
+    await post({ message: { message_id: 2, chat: { id: 888, type: 'private' }, from: { id: 888 }, text: '📸 Form fotoğrafı' } });
+    assert.match(lastSend().text, /form fotoğrafını gönder/);
+    await api('/body', { method: 'POST', body: { date: plusDays(trToday, -2), weight_kg: 84.2 } });
+
+    // poz sorar → Yan
+    await photoMsg({ caption: '6. hafta' });
+    const q = lastSend();
+    assert.match(q.text, /Hangi poz/);
+    const side = q.reply_markup.inline_keyboard.flat().find((b) => /:side$/.test(b.callback_data));
+    await tap(side.callback_data);
+    assert.match(lastEdit().text, /Form fotoğrafın kaydedildi: \d+ \S+ · Yan · 84,2 kg/);
+    let photos = (await api('/progress-photos')).data.photos;
+    assert.equal(photos.length, 1);
+    assert.deepEqual([photos[0].date, photos[0].pose, photos[0].note, photos[0].weight_kg], [trToday, 'side', '6. hafta', 84.2]);
+    assert.equal(photos[0].thumb, `data:image/jpeg;base64,${Buffer.from('jpeg-orta').toString('base64')}`);
+    const full = (await api(`/progress-photos/${photos[0].id}`)).data.photo;
+    assert.equal(full.image, `data:image/jpeg;base64,${Buffer.from('jpeg-buyuk').toString('base64')}`);
+    await tap(side.callback_data); // ikinci kez işlenmez
+    assert.match(lastEdit().text, /süresi dolmuş/);
+
+    // açıklamada poz varsa direkt kaydeder
+    await photoMsg({ caption: 'arka' });
+    assert.match(lastSend().text, /kaydedildi: \d+ \S+ · Arka/);
+    photos = (await api('/progress-photos')).data.photos;
+    assert.equal(photos.length, 2);
+    assert.ok(photos.some((p) => p.pose === 'back'));
+    // "yanlış" gibi kelimeler poz sayılmaz → soru gelir
+    await photoMsg({ caption: 'ışık yanlış oldu' });
+    assert.match(lastSend().text, /Hangi poz/);
+    await tap('x');
+    assert.equal((await api('/progress-photos')).data.photos.length, 2);
+
+    // dosya olarak gönderilirse uyarır; çok büyükse kaydetmez
+    await post({ message: { message_id: 4, chat: { id: 888, type: 'private' }, from: { id: 888 }, document: { file_id: 'd', mime_type: 'image/jpeg' } } });
+    assert.match(lastSend().text, /"dosya" olarak değil/);
+    await photoMsg({ photo: [{ file_id: 'dev', width: 4000, file_size: 9_000_000 }] });
+    assert.match(lastSend().text, /çok büyük/);
+    // başkası göremez
+    assert.equal((await other('/progress-photos')).data.photos.length, 0);
   } finally {
     s.close();
   }

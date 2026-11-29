@@ -951,6 +951,7 @@ export function createApp({ app = express(), db: dbSource, ai, loginRequired = t
     // bot da uygulamayla aynı kayıt fonksiyonlarını kullanır
     foodsFor, parseMealText, prepareEntryItems, insertEntries, loadUserFoods, dayPayload,
     logProgramDay: social.logProgramDay, listPeriods: periods.listFor, startPeriod: periods.startPeriod,
+    addProgressPhoto: tracking.addPhoto,
   });
   registerCommunityRoutes(app, {
     getDb: () => db, HttpError, bad, str, isoTime, clock, requireAdmin, isAdminUser, LOCAL_USER_EMAIL, broadcastTelegram: tg.broadcast,

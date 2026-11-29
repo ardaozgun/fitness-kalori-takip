@@ -43,6 +43,7 @@ Antrenman, kalori, makro, kilo ve vücut yağ oranı takip uygulaması. Arkadaş
   - **🔥 Bugünkü kalorim (/kalori):** o gün aldığın toplam kalori, hedef ve kalan, makrolar (protein/karbonhidrat/yağ) ve öğün öğün yediklerin. ◀ ▶ düğmeleriyle önceki günlere bakılır; `/kalori dün` de olur.
   - **🍽️ Yemek ekle (/yemek):** "50 gr yulaf, 1 muz" gibi yazılır. Bot anladığını kalorisiyle gösterir; öğün düğmesine (Sabah/Öğlen/Akşam/Diğer) basınca eklenir. Kalori dönemi kapalıysa bot dönem başlatma düğmeleri gösterir.
   - **⭐ Menülerim (/menuler):** kayıtlı menüler düğme olarak gelir; menüyü ve öğünü seçince eklenir.
+  - **📸 Form fotoğrafı (/foto):** bota fotoğraf gönderilir, bot pozu sorar (Ön/Yan/Arka/Diğer) ve fotoğrafı uygulamadaki Form fotoğrafları'na o günün kilosuyla kaydeder. Açıklamaya "yan" ya da "arka" yazılırsa direkt kaydeder. Fotoğraf yalnızca sahibine görünür.
   - **⚖️ Kilo (/kilo 82,4):** günün kilosunu kaydeder ve önceki ölçümle farkı söyler.
   - **👣 Adım (/adim 8500):** bugüne yazar. `/durdur` ve `/baslat` gece sorusunu kapatıp açar.
   - Komutlar Telegram'da "/" menüsünde görünür. Yeni özelliklerden sonra Yönetim'de **"Webhook'u kur"a** bir kez basmak gerekir; komut menüsü ve düğmeler böylece güncellenir.

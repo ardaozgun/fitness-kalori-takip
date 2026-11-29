@@ -28,9 +28,13 @@ const BTN_FOOD = '🍽️ Yemek ekle';
 const BTN_MENUS = '⭐ Menülerim';
 const BTN_HELP = '❓ Yardım';
 const BTN_CALORIES = '🔥 Bugünkü kalorim';
+const BTN_PHOTO = '📸 Form fotoğrafı';
+const POSE_LABEL = { front: 'Ön', side: 'Yan', back: 'Arka', other: 'Diğer' };
+const PHOTO_MAX_BYTES = 1_500_000;
+const THUMB_MAX_BYTES = 110_000;
 const OLD_BTN_STEPS = '👣 Adım gir';
 const KEYBOARD = {
-  keyboard: [[{ text: BTN_PROGRAM }], [{ text: BTN_CALORIES }, { text: BTN_FOOD }], [{ text: BTN_MENUS }, { text: BTN_WEIGHT }], [{ text: BTN_STEPS }, { text: BTN_HELP }]],
+  keyboard: [[{ text: BTN_PROGRAM }], [{ text: BTN_CALORIES }, { text: BTN_FOOD }], [{ text: BTN_MENUS }, { text: BTN_WEIGHT }], [{ text: BTN_STEPS }, { text: BTN_PHOTO }], [{ text: BTN_HELP }]],
   resize_keyboard: true,
   is_persistent: true,
 };
@@ -42,6 +46,7 @@ export const BOT_COMMANDS = [
   { command: 'menuler', description: 'Kayıtlı menülerimden ekle' },
   { command: 'kilo', description: 'Bugünkü kilomu yaz (ör. /kilo 82,4)' },
   { command: 'adim', description: 'Bugünkü adımımı yaz (ör. /adim 8500)' },
+  { command: 'foto', description: 'Güncel form fotoğrafı gönder' },
   { command: 'yardim', description: 'Yardım' },
   { command: 'durdur', description: 'Gece adım sorusunu kapat' },
   { command: 'baslat', description: 'Gece adım sorusunu aç' },
@@ -56,6 +61,7 @@ const HELP = [
   `${BTN_MENUS} (/menuler) — kayıtlı menülerinden tek dokunuşla ekle.`,
   `${BTN_WEIGHT} (/kilo 82,4) — bugünkü kilon.`,
   `${BTN_STEPS} (/adim 8500) — bugünkü adımın.`,
+  `${BTN_PHOTO} (/foto) — fotoğrafını gönder, pozunu seç; Form fotoğrafları'na kaydedeyim (yalnızca sen görürsün).`,
   '',
   'Her gece 23:59\'da günün adımını soracağım. Sadece sayıyı yaz; sabah yazsan da sorduğum güne kaydedilir.',
   '/durdur — gece sorusunu kapatır, /baslat — yeniden açar.',
@@ -315,6 +321,66 @@ export function registerTelegramRoutes(app, h) {
     return { text: lines.join('\n'), markup: inline([nav]) };
   }
 
+  /* ── Form fotoğrafı ─────────────────────────────────────────────── */
+  /** Açıklamadan poz: "ön", "yan", "arka" */
+  const poseFromCaption = (caption) => {
+    const c = String(caption || '').toLocaleLowerCase('tr');
+    // \b Türkçe harflerde çalışmadığından harf sınırı \p{L} ile kontrol edilir
+    const word = (w) => new RegExp(`(?<!\\p{L})(${w})(?!\\p{L})`, 'u').test(c);
+    if (word('ön|front')) return 'front';
+    if (word('yan|side')) return 'side';
+    if (word('arka|back')) return 'back';
+    return null;
+  };
+  const dateOfMessage = (msg) => (msg?.date
+    ? new Intl.DateTimeFormat('en-CA', { timeZone, year: 'numeric', month: '2-digit', day: '2-digit' }).format(new Date(msg.date * 1000))
+    : todayTz());
+
+  async function handlePhoto(user, chatId, msg) {
+    if (!msg.photo?.length) {
+      await send(chatId, '📎 Fotoğrafı "dosya" olarak değil, normal fotoğraf olarak gönder (ataş → Galeri / Kamera).');
+      return;
+    }
+    // Telegram aynı fotoğrafın birkaç boyutunu gönderir: büyüğü kayıt, ~320 px olanı önizleme için
+    const sizes = [...msg.photo].sort((a, b) => (a.width || 0) - (b.width || 0));
+    const big = [...sizes].reverse().find((x) => !x.file_size || x.file_size <= PHOTO_MAX_BYTES);
+    if (!big) {
+      await send(chatId, 'Bu fotoğraf çok büyük 🤔 Biraz daha küçük bir fotoğraf dene.');
+      return;
+    }
+    const small = sizes.find((x) => (x.width || 0) >= 300 && (!x.file_size || x.file_size <= THUMB_MAX_BYTES)) || sizes[0];
+    const payload = { type: 'photo', date: dateOfMessage(msg), file_id: big.file_id, thumb_id: small.file_id, note: String(msg.caption || '').trim().slice(0, 300) || null };
+    const pose = poseFromCaption(msg.caption);
+    if (pose) {
+      await send(chatId, await savePhoto(user, payload, pose));
+      return;
+    }
+    const pid = await savePending(user.id, payload);
+    await send(chatId, '📸 Fotoğrafını aldım! Hangi poz?', {
+      reply_markup: inline([
+        [{ text: 'Ön', callback_data: `ph:${pid}:front` }, { text: 'Yan', callback_data: `ph:${pid}:side` }],
+        [{ text: 'Arka', callback_data: `ph:${pid}:back` }, { text: 'Diğer', callback_data: `ph:${pid}:other` }],
+        [{ text: 'İptal', callback_data: 'x' }],
+      ]),
+    });
+  }
+
+  async function savePhoto(user, p, pose) {
+    try {
+      const [big, small] = await Promise.all([telegram.downloadFile(p.file_id), telegram.downloadFile(p.thumb_id)]);
+      if (big.length > PHOTO_MAX_BYTES) return 'Bu fotoğraf çok büyük 🤔 Biraz daha küçük bir fotoğraf dene.';
+      const photo = await h.addProgressPhoto(user.id, {
+        date: p.date, pose, note: p.note,
+        image: `data:image/jpeg;base64,${big.toString('base64')}`,
+        thumb: `data:image/jpeg;base64,${small.toString('base64')}`,
+      });
+      return `✅ Form fotoğrafın kaydedildi: ${trDate(photo.date)} · ${POSE_LABEL[pose]}${photo.weight_kg ? ` · ${n1(photo.weight_kg)} kg` : ''}\nUygulamada Vücut → Form fotoğrafları'nda görebilir, önce/sonra karşılaştırabilirsin. 🔒 Yalnızca sen görürsün.`;
+    } catch (err) {
+      console.error('Form fotoğrafı kaydedilemedi:', err.message);
+      return `Fotoğraf kaydedilemedi: ${err.status && err.status < 500 ? err.message : 'bir hata oldu, tekrar dene.'}`;
+    }
+  }
+
   /* ── Antrenman programı ─────────────────────────────────────────── */
   async function programMessage(user) {
     const today = todayTz();
@@ -391,6 +457,15 @@ export function registerTelegramRoutes(app, h) {
     if (!msg?.chat?.id || msg.chat.type !== 'private') return;
     const chatId = String(msg.chat.id);
     const text = String(msg.text || '').trim();
+    if (msg.photo?.length || msg.document) {
+      const owner = await userByChat(chatId);
+      if (!owner || owner.banned_at) {
+        await send(chatId, owner ? 'Hesabın askıya alınmış.' : 'Merhaba! 👋 Bu botu kullanmak için FitTakip uygulamasında Profil → "Telegram\'ı bağla" düğmesine bas.', { reply_markup: { remove_keyboard: true } });
+        return;
+      }
+      await handlePhoto(owner, chatId, msg);
+      return;
+    }
     if (!text) return;
     const start = /^\/start(?:@\w+)?(?:\s+([A-Za-z0-9_-]{10,64}))?$/.exec(text);
     if (start?.[1]) {
@@ -420,7 +495,10 @@ export function registerTelegramRoutes(app, h) {
       await db().run('UPDATE users SET telegram_steps_reminder = 1 WHERE id = ?', user.id);
       return send(chatId, 'Gece adım sorusu açık 👍 Her gece 23:59\'da soracağım.');
     }
-    // alınan kalori
+    if (/^\/foto\b/i.test(text) || text === BTN_PHOTO) {
+      return send(chatId, '📸 Güncel form fotoğrafını gönder (ataş 📎 → Galeri ya da Kamera). Ön, yan ya da arka pozunu soracağım.\nİpucu: açıklamaya "yan" ya da "arka" yazarsan direkt kaydederim.');
+    }
+        // alınan kalori
     const calCmd = cmd(/^\/kalori\b\s*(.*)$/i);
     if (calCmd || text === BTN_CALORIES) {
       const arg = (calCmd?.[1] || '').trim().toLocaleLowerCase('tr');
@@ -520,6 +598,18 @@ export function registerTelegramRoutes(app, h) {
     }
     let m;
     try {
+      if ((m = /^ph:(\d+):(front|side|back|other)$/.exec(data))) {
+        const p = await loadPending(user.id, m[1]);
+        if (!p || p.type !== 'photo') {
+          await answer('Bu seçimin süresi dolmuş.');
+          await edit(chatId, messageId, 'Bu seçimin süresi dolmuş; fotoğrafı tekrar gönder.');
+          return;
+        }
+        await answer('Kaydediliyor…');
+        await db().run('DELETE FROM telegram_pending WHERE id = ?', Number(m[1]));
+        await edit(chatId, messageId, await savePhoto(user, p, m[2]));
+        return;
+      }
       if (data === 'x') {
         await answer();
         await edit(chatId, messageId, 'İptal edildi.');

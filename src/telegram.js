@@ -19,5 +19,12 @@ export function createTelegramClient({ token, fetchImpl = globalThis.fetch } = {
     }
     return data.result;
   }
-  return { enabled, call };
+  /** Telegram'daki bir dosyayı (ör. fotoğraf) indirir */
+  async function downloadFile(fileId) {
+    const f = await call('getFile', { file_id: fileId });
+    const res = await fetchImpl(`https://api.telegram.org/file/bot${token}/${f.file_path}`);
+    if (!res.ok) throw new Error(`Dosya indirilemedi (${res.status}).`);
+    return Buffer.from(await res.arrayBuffer());
+  }
+  return { enabled, call, downloadFile };
 }
