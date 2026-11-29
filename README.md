@@ -83,6 +83,12 @@ Antrenman, kalori, makro, kilo ve vücut yağ oranı takip uygulaması. Arkadaş
   - profil, hedefler, gün gün yedikleri ve fotoğrafları, vücut ölçümleri, menüleri ve 30 günlük özeti
   - antrenmanları ve programları, arkadaşları, paylaşım ayarları ve mesaj **sayıları** (mesaj içerikleri yönetim panelinde gösterilmez)
   - **Herkese duyuru:** Yönetim sayfasının en üstünden yazılır. Üyeler Panel'in en üstünde görür ve kapatana kadar kalır. İstenirse Telegram'a da gönderilir.
+  - **Yönetici işlemleri (üye detayının en üstünde):**
+    - Mesaj gönderme, arkadaşlık isteği gönderme ve "Tüm üyeler" listesinde görünme açılıp kapatılır. Mesajı kapatılan üye gelenleri okuyabilir ama yazamaz; uygulamada bunu belirten bir uyarı görür.
+    - **Kişisel mesaj:** üyenin Panel'inin en üstünde "Yöneticiden mesaj" olarak görünür, istenirse Telegram'a da gider. Okunup okunmadığı görülür.
+    - **Şifreyi sıfırla:** geçici bir şifre üretir ve tüm oturumları kapatır. Şifresini unutan üyeye bu şifre iletilir.
+    - **Tüm cihazlardan çıkar**, **Telegram bağlantısını kaldır** ve yalnızca yöneticinin gördüğü **yönetici notu**.
+    - Bu işlemler yönetici hesaplarına uygulanamaz.
   - **Ban:** üye detayında "Banla" (isteğe bağlı sebep) ve "Banı kaldır" düğmeleri var. Banlanan üye tüm cihazlardan çıkarılır, giriş yapamaz (sebep gösterilir), diğer üyelerin listelerinde görünmez ve botu kullanamaz. Verileri silinmez.
   
   Süre, sayfa açık ve ekranda görünürken dakikada bir sayılır. Şifreler hiçbir zaman gösterilmez. Kayıt formunda kullanıcıya bu durum açıkça yazılır. Yöneticiyi e-postayla belirlemek için `ADMIN_EMAILS=ornek@mail.com` ayarlanabilir; virgülle birden fazla adres yazılabilir. Fotoğrafla eklenen öğünlerin fotoğrafı bölümde görünür.

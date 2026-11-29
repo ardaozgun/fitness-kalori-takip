@@ -769,7 +769,20 @@ export function registerTelegramRoutes(app, h) {
     res.json({ result: await askSteps(me, todayTz(), { force: true }) });
   });
 
-  return { broadcast, nightlyAsk, handleUpdate, todayTz };
+  /** Tek bir üyeye Telegram mesajı (bağlıysa); gönderildiyse true */
+  async function sendTo(userId, text) {
+    if (!telegram.enabled) return false;
+    const u = await db().get('SELECT telegram_chat_id FROM users WHERE id = ? AND banned_at IS NULL', userId);
+    if (!u?.telegram_chat_id) return false;
+    try {
+      await send(u.telegram_chat_id, text);
+      return true;
+    } catch {
+      return false;
+    }
+  }
+
+  return { broadcast, nightlyAsk, handleUpdate, todayTz, sendTo };
 }
 
 export const telegramCleanupStatements = (id) => [

@@ -51,7 +51,7 @@ before(async () => {
     const { default: pg } = await import('pg');
     const c = new pg.Client({ connectionString: PG_URL });
     await c.connect();
-    await c.query('DROP TABLE IF EXISTS telegram_pending, telegram_prompts, telegram_links, announcement_reads, announcements, diet_periods, progress_photos, steps, workout_schedule, messages, friendships, workout_sessions, workout_programs, activity, logins, counters, saved_menus, body_metrics, custom_foods, entries, meal_photos, profiles, sessions, users CASCADE');
+    await c.query('DROP TABLE IF EXISTS user_notices, telegram_pending, telegram_prompts, telegram_links, announcement_reads, announcements, diet_periods, progress_photos, steps, workout_schedule, messages, friendships, workout_sessions, workout_programs, activity, logins, counters, saved_menus, body_metrics, custom_foods, entries, meal_photos, profiles, sessions, users CASCADE');
     await c.end();
   }
   const listen = (app) => new Promise((resolve) => {
@@ -1642,6 +1642,80 @@ test('Telegram: fotoğraf gönderince poz sorar ve Form fotoğrafları\'na kayde
     assert.match(lastSend().text, /çok büyük/);
     // başkası göremez
     assert.equal((await other('/progress-photos')).data.photos.length, 0);
+  } finally {
+    s.close();
+  }
+});
+
+test('yönetici işlemleri: mesaj/arkadaşlık kısıtlaması, listede gizleme, kişisel mesaj, şifre sıfırlama, oturum kapatma, not', async () => {
+  const { s, root } = await adminServer({ adminEmails: ['mod-yonetici@test.com'] });
+  try {
+    const boss = client(root);
+    const u = client(root);
+    const f = client(root);
+    const ub = await reg(boss, 'Mod Yönetici', 'mod-yonetici@test.com');
+    const uu = await reg(u, 'Mod Üye', 'mod-uye@test.com');
+    const uf = await reg(f, 'Mod Arkadaş', 'mod-arkadas@test.com');
+    await f('/friends/requests', { method: 'POST', body: { user_id: uu.id } });
+    await u(`/friends/requests/${(await u('/friends')).data.incoming[0].request_id}/accept`, { method: 'POST' });
+
+    // yetki ve yöneticiye uygulanamama
+    assert.equal((await u(`/admin/users/${uf.id}/restrictions`, { method: 'PUT', body: { chat_muted: true } })).status, 403);
+    assert.equal((await boss(`/admin/users/${ub.id}/restrictions`, { method: 'PUT', body: { chat_muted: true } })).status, 400);
+    assert.equal((await boss(`/admin/users/${uu.id}/restrictions`, { method: 'PUT', body: {} })).status, 400);
+
+    // mesaj gönderme kapalı
+    let r = await boss(`/admin/users/${uu.id}/restrictions`, { method: 'PUT', body: { chat_muted: true } });
+    assert.deepEqual(r.data, { chat_muted: true, friend_requests_blocked: false, hidden_from_directory: false });
+    assert.equal((await u(`/chat/${uf.id}/messages`, { method: 'POST', body: { body: 'selam' } })).status, 403);
+    assert.equal((await u(`/chat/${uf.id}/messages`)).data.can_send, false);
+    assert.equal((await f(`/chat/${uu.id}/messages`, { method: 'POST', body: { body: 'sen yazamıyorsun ama ben yazabilirim' } })).status, 201);
+    await boss(`/admin/users/${uu.id}/restrictions`, { method: 'PUT', body: { chat_muted: false } });
+    assert.equal((await u(`/chat/${uf.id}/messages`, { method: 'POST', body: { body: 'tekrar açıldı' } })).status, 201);
+
+    // arkadaşlık isteği kapalı + listede gizli
+    await boss(`/admin/users/${uu.id}/restrictions`, { method: 'PUT', body: { friend_requests_blocked: true, hidden_from_directory: true } });
+    assert.equal((await u('/friends/requests', { method: 'POST', body: { user_id: ub.id } })).status, 403);
+    assert.equal((await u('/friends')).data.can_add_friends, false);
+    assert.equal((await u('/users')).data.can_add_friends, false);
+    assert.ok((await u('/users')).data.users.some((x) => x.id === uu.id)); // kendini görür
+    assert.ok(!(await f('/users')).data.users.some((x) => x.id === uu.id)); // başkaları görmez
+    const row = (await boss('/admin/users')).data.users.find((x) => x.id === uu.id);
+    assert.ok(row.friend_requests_blocked && row.hidden_from_directory);
+    const det = (await boss(`/admin/users/${uu.id}`)).data.user;
+    assert.deepEqual([det.chat_muted, det.friend_requests_blocked, det.hidden_from_directory], [false, true, true]);
+
+    // kişisel mesaj → üyenin panelinde, okununca kaybolur
+    assert.equal((await u('/notices/current')).data.notice, null);
+    const n = await boss(`/admin/users/${uu.id}/notice`, { method: 'POST', body: { body: 'Lütfen sohbette kibar ol 🙂', telegram: true } });
+    assert.equal(n.status, 201);
+    assert.equal(n.data.telegram_sent, false); // Telegram bağlı değil
+    const cur = (await u('/notices/current')).data.notice;
+    assert.equal(cur.body, 'Lütfen sohbette kibar ol 🙂');
+    assert.equal((await f('/notices/current')).data.notice, null);
+    await f(`/notices/${cur.id}/read`, { method: 'POST' }); // başkası okundu yapamaz
+    assert.ok((await u('/notices/current')).data.notice);
+    await u(`/notices/${cur.id}/read`, { method: 'POST' });
+    assert.equal((await u('/notices/current')).data.notice, null);
+    const hist = (await boss(`/admin/users/${uu.id}/notices`)).data.notices;
+    assert.ok(hist[0].read_at);
+
+    // yönetici notu
+    assert.equal((await boss(`/admin/users/${uu.id}/note`, { method: 'PUT', body: { note: 'Spor salonundan tanıdık' } })).data.note, 'Spor salonundan tanıdık');
+    assert.equal((await boss(`/admin/users/${uu.id}`)).data.user.admin_note, 'Spor salonundan tanıdık');
+    assert.equal((await u(`/admin/users/${uu.id}/note`, { method: 'PUT', body: { note: 'x' } })).status, 403);
+
+    // tüm cihazlardan çıkış
+    const lo = await boss(`/admin/users/${uu.id}/logout-all`, { method: 'POST' });
+    assert.ok(lo.data.closed >= 1);
+    assert.equal((await u('/entries')).status, 401);
+
+    // şifre sıfırlama: eski şifre çalışmaz, geçici şifre çalışır
+    const rp = await boss(`/admin/users/${uu.id}/reset-password`, { method: 'POST' });
+    assert.match(rp.data.password, /^[a-z2-9]{8}$/);
+    assert.equal((await u('/auth/login', { method: 'POST', body: { email: 'mod-uye@test.com', password: '123456' } })).status, 401);
+    assert.equal((await u('/auth/login', { method: 'POST', body: { email: 'mod-uye@test.com', password: rp.data.password } })).status, 200);
+    assert.equal((await boss(`/admin/users/${ub.id}/reset-password`, { method: 'POST' })).status, 400);
   } finally {
     s.close();
   }

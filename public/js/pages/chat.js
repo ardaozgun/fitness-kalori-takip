@@ -178,7 +178,8 @@ export async function render(root, ctx) {
       messages = res.messages;
       readUpTo = res.read_up_to;
       hasMore = res.has_more;
-      convCard.replaceChildren(head, body, form);
+      const muted = h('div', { class: 'conv-input muted-bar' }, icon('lock'), h('span', {}, 'Mesaj gönderme özelliğin site yöneticisi tarafından kapatıldı. Gelen mesajları okuyabilirsin.'));
+      convCard.replaceChildren(head, body, res.can_send === false ? muted : form);
       renderHead();
       renderMessages();
       ctx.refreshCounts();

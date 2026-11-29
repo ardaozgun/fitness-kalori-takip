@@ -112,6 +112,7 @@ export async function render(root, ctx) {
     if (u.relation === 'incoming') {
       return h('button', { class: 'btn btn-sm btn-primary', type: 'button', onclick: act(() => api(`/friends/requests/${u.request_id}/accept`, { method: 'POST' }), `${u.name} ile artık arkadaşsınız 🎉`) }, icon('check'), 'Kabul et');
     }
+    if (data.can_add_friends === false) return null;
     return h('button', {
       class: 'btn btn-icon btn-sm btn-soft add-btn', type: 'button', title: 'Arkadaş olarak ekle', 'aria-label': `${u.name} kişisini arkadaş ekle`,
       onclick: act(() => api('/friends/requests', { method: 'POST', body: { user_id: u.id } }), `${u.name} kişisine istek gönderildi`),
@@ -158,7 +159,9 @@ export async function render(root, ctx) {
         h('div', {},
           h('h2', {}, 'Arkadaş ekle'),
           h('p', { class: 'small muted', style: { margin: '4px 0 12px' } }, 'Arkadaşının üye numarasını ya da e-postasını yaz.'),
-          addForm),
+          data.can_add_friends === false
+            ? h('div', { class: 'alert warn' }, h('span', { class: 'ico' }, icon('lock')), h('div', {}, 'Arkadaşlık isteği gönderme özelliğin site yöneticisi tarafından kapatıldı. Sana gelen istekleri yine kabul edebilirsin.'))
+            : addForm),
         h('div', { class: 'member-card', style: { margin: 0 } },
           iconTile('badge-check', 'brand', 'lg'),
           h('div', { style: { flex: 1 } },

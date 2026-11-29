@@ -610,6 +610,7 @@ export function registerFitnessSocialRoutes(app, h) {
       }));
     res.json({
       me: { id: me, name: req.user.name, member_no: req.user.member_no },
+      can_add_friends: !Number((await flagsOf(me)).friend_requests_blocked),
       friends,
       incoming: rows.filter((r) => r.status === 'pending' && r.addressee_id === me).map((r) => ({ request_id: r.id, user: personOut(r), created_at: isoTime(r.created_at) })),
       outgoing: rows.filter((r) => r.status === 'pending' && r.requester_id === me).map((r) => ({ request_id: r.id, user: personOut(r), created_at: isoTime(r.created_at) })),
@@ -618,8 +619,11 @@ export function registerFitnessSocialRoutes(app, h) {
     });
   });
 
+  const flagsOf = async (userId) => (await db().get('SELECT chat_muted, friend_requests_blocked FROM users WHERE id = ?', userId)) || {};
+
   app.post('/api/friends/requests', async (req, res) => {
     const me = req.user.id;
+    if (Number((await flagsOf(me)).friend_requests_blocked)) throw new HttpError(403, 'Arkadaşlık isteği gönderme özelliğin site yöneticisi tarafından kapatıldı.');
     const q = String(req.body?.query ?? '').trim().toLowerCase();
     let target;
     if (req.body?.user_id != null) target = await db().get('SELECT id, name, member_no, email, banned_at FROM users WHERE id = ?', Number(req.body.user_id) || 0);
@@ -824,6 +828,7 @@ export function registerFitnessSocialRoutes(app, h) {
     const seen = await db().get('SELECT MAX(id) AS id FROM messages WHERE sender_id = ? AND recipient_id = ? AND read_at IS NOT NULL', me, other);
     const [u, lastSeen] = await Promise.all([db().get('SELECT id, name, member_no FROM users WHERE id = ?', other), lastSeenOf([other])]);
     res.json({
+      can_send: !Number((await flagsOf(me)).chat_muted),
       friend: { ...u, last_seen_at: lastSeen.get(other) ?? null },
       messages: rows.map((m) => messageOut(m, me)),
       has_more: hasMore,
@@ -836,6 +841,7 @@ export function registerFitnessSocialRoutes(app, h) {
     const me = req.user.id;
     const other = intParam(req.params.id);
     await requireFriend(me, other);
+    if (Number((await flagsOf(me)).chat_muted)) throw new HttpError(403, 'Mesaj gönderme özelliğin site yöneticisi tarafından kapatıldı.');
     const body = str(req.body?.body, 'Mesaj', { min: 1, max: 2000 });
     const row = await db().get('INSERT INTO messages (sender_id, recipient_id, body) VALUES (?, ?, ?) RETURNING *', me, other, body);
     res.status(201).json({ message: messageOut(row, me) });

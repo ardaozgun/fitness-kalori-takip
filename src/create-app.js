@@ -954,13 +954,20 @@ export function createApp({ app = express(), db: dbSource, ai, loginRequired = t
     addProgressPhoto: tracking.addPhoto,
   });
   registerCommunityRoutes(app, {
-    getDb: () => db, HttpError, bad, str, isoTime, clock, requireAdmin, isAdminUser, LOCAL_USER_EMAIL, broadcastTelegram: tg.broadcast,
+    getDb: () => db, HttpError, bad, str, isoTime, clock, requireAdmin, isAdminUser, LOCAL_USER_EMAIL, broadcastTelegram: tg.broadcast, sendTelegramTo: tg.sendTo,
   });
   async function adminTarget(req) {
-    const u = await db.get('SELECT id, member_no, name, email, phone, created_at, banned_at, ban_reason, telegram_chat_id, telegram_username FROM users WHERE id = ?', Number(req.params.id));
+    const u = await db.get(`SELECT id, member_no, name, email, phone, created_at, banned_at, ban_reason, telegram_chat_id, telegram_username,
+      chat_muted, friend_requests_blocked, hidden_from_directory, admin_note FROM users WHERE id = ?`, Number(req.params.id));
     if (!u) throw new HttpError(404, 'Üye bulunamadı.');
     const { telegram_chat_id: chat, ...rest } = u;
-    return { ...rest, telegram_linked: Boolean(chat), created_at: isoTime(u.created_at), is_admin: isAdminUser(u), local: u.email === LOCAL_USER_EMAIL };
+    return {
+      ...rest,
+      chat_muted: Boolean(Number(u.chat_muted)),
+      friend_requests_blocked: Boolean(Number(u.friend_requests_blocked)),
+      hidden_from_directory: Boolean(Number(u.hidden_from_directory)),
+      telegram_linked: Boolean(chat), created_at: isoTime(u.created_at), is_admin: isAdminUser(u), local: u.email === LOCAL_USER_EMAIL,
+    };
   }
 
   app.get('/api/admin/users', requireAdmin, async (req, res) => {
@@ -968,6 +975,7 @@ export function createApp({ app = express(), db: dbSource, ai, loginRequired = t
     const [users, totals, active] = await Promise.all([
       db.all(`
         SELECT u.id, u.member_no, u.name, u.email, u.phone, u.created_at, u.banned_at, u.ban_reason,
+          u.chat_muted, u.friend_requests_blocked, u.hidden_from_directory,
           CASE WHEN u.telegram_chat_id IS NULL THEN 0 ELSE 1 END AS telegram_linked,
           p.gender, p.birth_date, p.height_cm, p.goal, p.target_weight_kg,
           (SELECT SUM(a.seconds) FROM activity a WHERE a.user_id = u.id) AS active_seconds,

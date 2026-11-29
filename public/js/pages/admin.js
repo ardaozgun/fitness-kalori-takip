@@ -71,6 +71,9 @@ async function renderList(root, ctx) {
     h('td', {}, u.local ? 'Girişsiz mod kullanıcısı' : u.name,
       u.is_admin ? h('span', { class: 'badge info', style: { marginLeft: '6px' } }, 'Yönetici') : null,
       u.banned_at ? h('span', { class: 'badge danger', style: { marginLeft: '6px' }, title: u.ban_reason || '' }, 'Banlı') : null,
+      Number(u.chat_muted) ? h('span', { class: 'badge warn', style: { marginLeft: '6px' }, title: 'Mesaj gönderemez' }, 'Mesaj kapalı') : null,
+      Number(u.friend_requests_blocked) ? h('span', { class: 'badge warn', style: { marginLeft: '6px' }, title: 'Arkadaşlık isteği gönderemez' }, 'İstek kapalı') : null,
+      Number(u.hidden_from_directory) ? h('span', { class: 'badge', style: { marginLeft: '6px' }, title: 'Tüm üyeler listesinde görünmez' }, 'Gizli') : null,
       u.telegram_linked ? h('span', { class: 'badge', style: { marginLeft: '6px' }, title: 'Telegram bağlı' }, icon('send')) : null,
       u.demo ? h('span', { class: 'badge warn', style: { marginLeft: '6px' } }, 'Demo') : null),
     h('td', { class: 'num' }, formatPhone(u.phone) || '—'),
@@ -326,13 +329,9 @@ async function renderMember(root, ctx, id) {
         h('h1', {}, `${memberNo(user.member_no)} · ${user.local ? 'Girişsiz mod kullanıcısı' : user.name}`,
           user.is_admin ? h('span', { class: 'badge info', style: { marginLeft: '8px', verticalAlign: 'middle' } }, 'Yönetici') : null),
         h('p', { class: 'muted' }, user.local ? 'Giriş kapalıyken kullanılan ortak hesap' : [user.email, formatPhone(user.phone)].filter(Boolean).join(' · '), ` · Kayıt: ${fmtDateTime(user.created_at)}`)),
-      h('div', { class: 'row' },
-        h('span', { class: 'badge' }, icon('eye'), 'Salt okunur'),
-        user.is_admin || user.local ? null : user.banned_at
-          ? h('button', { class: 'btn btn-sm', type: 'button', onclick: () => unbanUser(ctx, user) }, icon('rotate-ccw'), 'Banı kaldır')
-          : h('button', { class: 'btn btn-sm btn-danger', type: 'button', onclick: () => banUser(ctx, user) }, icon('user-x'), 'Banla'))),
+      h('span', { class: 'badge' }, icon('eye'), 'Veriler salt okunur')),
     user.banned_at ? alertBox('danger', null, h('b', {}, 'Bu üye banlı. '), `${fmtDateTime(user.banned_at)} tarihinde banlandı.${user.ban_reason ? ` Sebep: ${user.ban_reason}` : ''} Giriş yapamaz, diğer üyelerin listelerinde görünmez.`) : null,
-    h('div', { class: 'stack', style: { marginTop: user.banned_at ? '16px' : 0 } }, usageCard, profileCard, fitnessCard, summaryCard, dayCard, bodyCard, menusCard));
+    h('div', { class: 'stack', style: { marginTop: user.banned_at ? '16px' : 0 } }, manageCard(ctx, user), usageCard, profileCard, fitnessCard, summaryCard, dayCard, bodyCard, menusCard));
   drawDay();
   return undefined;
 }
@@ -460,5 +459,158 @@ function telegramAdminCard(ctx, info) {
       textStat('Gece sorusu (23:59)', info.cron_ready ? 'Hazır ✓' : 'CRON_SECRET eksik'),
       wh.last_error ? textStat('Son hata', wh.last_error) : null),
     h('p', { class: 'tiny muted', style: { marginTop: '10px' } }, 'Not: Vercel\'in ücretsiz planında zamanlanmış görev belirtilen saatte değil, o saat içinde (23:00–23:59 arası) çalışabilir.'));
+}
+
+/* ─────────────────────────── Yönetici işlemleri (üye detayı) ─────────────────────────── */
+function manageCard(ctx, user) {
+  const locked = user.is_admin || user.local;
+  const reload = () => ctx.navigate(`/yonetim?uye=${user.id}&keepScroll=1`);
+  const run = (fn, msg) => async () => {
+    try {
+      await fn();
+      if (msg) toast(msg);
+      reload();
+    } catch (err) {
+      errorToast(err);
+    }
+  };
+
+  // kısıtlamalar (açık = izinli)
+  const toggle = (key, title, desc, allowedNow) => {
+    const input = h('input', { type: 'checkbox', role: 'switch', 'aria-label': title, disabled: locked });
+    input.checked = allowedNow;
+    input.addEventListener('change', async () => {
+      try {
+        const allowed = input.checked;
+        // anahtarlar kısıtlamayı tutar (true = kapalı/gizli); düğme izni gösterir
+        await api(`/admin/users/${user.id}/restrictions`, { method: 'PUT', body: { [key]: !allowed } });
+        toast(allowed ? `${title}: açık` : `${title}: kapalı`);
+      } catch (err) {
+        input.checked = !input.checked;
+        errorToast(err);
+      }
+    });
+    return h('label', { class: 'switch' }, h('div', { class: 'txt' }, h('b', {}, title), h('span', {}, desc)), input);
+  };
+
+  // kişisel mesaj
+  const sendNotice = () => {
+    const body = h('textarea', { maxlength: '1000', placeholder: `${user.name} için mesajın…` });
+    const tg = h('input', { type: 'checkbox' });
+    formDialog(`${user.name} kişisine mesaj`, h('div', { class: 'stack' },
+      h('p', { class: 'small muted' }, 'Mesaj üyenin Panel sayfasının en üstünde "Yöneticiden mesaj" olarak görünür; okuyup kapatana kadar kalır.'),
+      body,
+      user.telegram_linked ? h('label', { class: 'row nowrap small', style: { gap: '8px', cursor: 'pointer' } }, tg, 'Telegram\'a da gönder') : null), {
+      okText: 'Gönder',
+      async onSubmit() {
+        if (body.value.trim().length < 2) {
+          toast('Mesaj yaz.', 'error');
+          return false;
+        }
+        try {
+          const res = await api(`/admin/users/${user.id}/notice`, { method: 'POST', body: { body: body.value, telegram: tg.checked } });
+          toast(`Mesaj gönderildi${res.telegram_sent ? ' (Telegram\'a da)' : ''}`);
+          reload();
+          return true;
+        } catch (err) {
+          errorToast(err);
+          return false;
+        }
+      },
+    });
+  };
+
+  // şifre sıfırlama: geçici şifreyi göster
+  const resetPassword = async () => {
+    if (!(await confirmDialog(`${user.name} için yeni geçici şifre oluşturulsun mu? Eski şifresi çalışmaz ve tüm cihazlardan çıkış yapılır.`, { okText: 'Şifreyi sıfırla', danger: true }))) return;
+    try {
+      const { password } = await api(`/admin/users/${user.id}/reset-password`, { method: 'POST' });
+      const dlg = h('dialog', { class: 'modal' });
+      const close = () => { dlg.close(); dlg.remove(); };
+      dlg.append(h('div', { class: 'modal-body' },
+        h('h2', {}, 'Yeni geçici şifre'),
+        h('p', { class: 'small muted' }, `Bu şifreyi ${user.name} kişisine ilet. Giriş yaptıktan sonra Profil → "Şifre değiştir"den kendi şifresini belirleyebilir. Bu pencere kapanınca şifre bir daha gösterilmez.`),
+        h('div', { class: 'temp-pass num' }, password),
+        h('div', { class: 'modal-actions' },
+          h('button', {
+            class: 'btn', type: 'button',
+            onclick: async () => {
+              try {
+                await navigator.clipboard.writeText(password);
+                toast('Şifre kopyalandı');
+              } catch {
+                toast('Kopyalanamadı; elle yaz.', 'error');
+              }
+            },
+          }, icon('copy'), 'Kopyala'),
+          h('button', { class: 'btn btn-primary', type: 'button', onclick: close }, 'Tamam'))));
+      dlg.addEventListener('cancel', () => dlg.remove());
+      document.body.append(dlg);
+      dlg.showModal();
+    } catch (err) {
+      errorToast(err);
+    }
+  };
+
+  // yönetici notu
+  const note = h('textarea', { maxlength: '1000', placeholder: 'Sadece senin göreceğin not (ör. nereden tanıdık, hedefi…)', style: { minHeight: '64px' } });
+  note.value = user.admin_note || '';
+  const saveNote = h('button', {
+    class: 'btn btn-sm', type: 'button',
+    onclick: async () => {
+      try {
+        await api(`/admin/users/${user.id}/note`, { method: 'PUT', body: { note: note.value } });
+        toast('Not kaydedildi');
+      } catch (err) {
+        errorToast(err);
+      }
+    },
+  }, icon('save'), 'Notu kaydet');
+
+  const notices = h('div', { class: 'small muted' });
+  api(`/admin/users/${user.id}/notices`).then(({ notices: list }) => {
+    if (!list.length) return;
+    notices.replaceChildren(h('div', { class: 'section-title', style: { margin: '14px 0 6px' } }, 'Gönderdiğin mesajlar'),
+      ...list.slice(0, 5).map((n) => h('div', { class: 'period-hist' },
+        h('div', { class: 'info' }, h('div', { style: { whiteSpace: 'pre-wrap', color: 'var(--text)' } }, n.body),
+          h('div', { class: 'meta' }, `${fmtDateTime(n.created_at)} · ${n.read_at ? `okundu (${fmtDateTime(n.read_at)})` : 'henüz okunmadı'}`)))));
+  }).catch(() => {});
+
+  return h('div', { class: 'card manage-card' },
+    h('div', { class: 'card-head' },
+      h('div', { class: 'title-row' }, iconTile('shield', 'brand', 'sm'), h('div', {}, h('h2', {}, 'Yönetici işlemleri'),
+        h('div', { class: 'sub' }, locked ? 'Yönetici hesabına kısıtlama uygulanamaz' : 'Bu üyenin izinleri ve hesap işlemleri')))),
+    h('div', { class: 'grid grid-2', style: { alignItems: 'start' } },
+      h('div', {},
+        toggle('chat_muted', 'Mesaj gönderebilir', 'Kapatırsan sohbette kimseye mesaj yazamaz (gelenleri okuyabilir).', !user.chat_muted),
+        toggle('friend_requests_blocked', 'Arkadaşlık isteği gönderebilir', 'Kapatırsan kimseyi arkadaş olarak ekleyemez.', !user.friend_requests_blocked),
+        toggle('hidden_from_directory', '"Tüm üyeler" listesinde görünsün', 'Kapatırsan diğer üyeler onu listede göremez.', !user.hidden_from_directory)),
+      h('div', { class: 'stack-sm' },
+        h('div', { class: 'row' },
+          h('button', { class: 'btn btn-sm btn-primary', type: 'button', onclick: sendNotice }, icon('message-circle'), 'Kişisel mesaj gönder'),
+          locked ? null : h('button', { class: 'btn btn-sm', type: 'button', onclick: resetPassword }, icon('lock'), 'Şifreyi sıfırla'),
+          locked ? null : h('button', {
+            class: 'btn btn-sm', type: 'button',
+            onclick: async () => {
+              if (!(await confirmDialog(`${user.name} tüm cihazlardan çıkarılsın mı? Tekrar giriş yapması gerekecek.`, { okText: 'Çıkış yaptır' }))) return;
+              run(async () => {
+                const r = await api(`/admin/users/${user.id}/logout-all`, { method: 'POST' });
+                toast(`${r.closed} oturum kapatıldı`);
+              })();
+            },
+          }, icon('log-out'), 'Tüm cihazlardan çıkar'),
+          user.telegram_linked ? h('button', {
+            class: 'btn btn-sm', type: 'button',
+            onclick: async () => {
+              if (!(await confirmDialog('Bu üyenin Telegram bağlantısı kaldırılsın mı?', { okText: 'Kaldır' }))) return;
+              run(() => api(`/admin/users/${user.id}/telegram-unlink`, { method: 'POST' }), 'Telegram bağlantısı kaldırıldı')();
+            },
+          }, icon('send'), 'Telegram bağlantısını kaldır') : null,
+          locked ? null : user.banned_at
+            ? h('button', { class: 'btn btn-sm', type: 'button', onclick: () => unbanUser(ctx, user) }, icon('rotate-ccw'), 'Banı kaldır')
+            : h('button', { class: 'btn btn-sm btn-danger', type: 'button', onclick: () => banUser(ctx, user) }, icon('user-x'), 'Banla')),
+        h('div', { class: 'field', style: { marginTop: '6px' } }, h('span', {}, 'Yönetici notu (yalnızca sen görürsün)'), note),
+        h('div', {}, saveNote))),
+    notices);
 }
 

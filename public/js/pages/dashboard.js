@@ -42,7 +42,7 @@ export function macroBars(totals, targets) {
 
 export async function render(root, ctx) {
   const today = todayStr();
-  const [day, body, week, wstats, programs, recent, schedule, periods, stepsData, ann] = await Promise.all([
+  const [day, body, week, wstats, programs, recent, schedule, periods, stepsData, ann, personal] = await Promise.all([
     api(`/entries?date=${today}`),
     api('/body?limit=120'),
     api(`/analytics?days=7&end=${today}`),
@@ -53,6 +53,7 @@ export async function render(root, ctx) {
     api(`/periods?today=${today}`),
     api(`/steps?end=${today}&days=7`),
     api('/announcements/current').catch(() => ({ announcement: null })),
+    api('/notices/current').catch(() => ({ notice: null })),
   ]);
   const t = day.targets;
   const consumed = day.totals.kcal;
@@ -249,7 +250,20 @@ export async function render(root, ctx) {
       },
     }, icon('x'))) : null;
 
+  const pn = personal.notice;
+  const personalEl = pn ? h('div', { class: 'announce notice-personal', role: 'status' },
+    h('span', { class: 'ico-tile sm tone-brand' }, icon('message-circle')),
+    h('div', { class: 'txt' }, h('b', {}, 'Yöneticiden mesaj'), pn.body),
+    h('button', {
+      class: 'btn btn-sm btn-ghost', type: 'button', title: 'Okudum',
+      onclick: async (e) => {
+        e.currentTarget.closest('.announce').remove();
+        api(`/notices/${pn.id}/read`, { method: 'POST' }).catch(() => {});
+      },
+    }, icon('check'), 'Okudum')) : null;
+
   mount(root,
+    personalEl,
     announceEl,
     hero,
     h('div', { class: 'stack' },
