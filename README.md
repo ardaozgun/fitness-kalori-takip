@@ -75,6 +75,7 @@ Antrenman, kalori, makro, kilo ve vücut yağ oranı takip uygulaması. Arkadaş
   - Ekleme listesini **⭐ Menü olarak kaydet** ile doğrudan menüye çevirebilirsin.
   - Menünün adını yazarak da ekleyebilirsin ("1 porsiyon yulaflı kahvaltı").
 - Kayıtları düzenleyebilir, silebilir, başka bir bölüme veya güne taşıyabilirsin.
+- **Verilerimi sıfırla (sıfırdan başla):** Profil sayfasından, şifre ve "SIFIRLA" onayıyla tüm kayıtları (yemek, kilo/ölçüm, antrenman, program, haftalık plan, adım, form fotoğrafı, menü, dönem) siler ve hedefleri varsayılana döndürür. Hesap, üye numarası, arkadaşlar ve mesajlar korunur.
 - **Üye numarası:** her üye kayıt sırasına göre kalıcı bir numara alır (#001, #002…). Silinen üyenin numarası başkasına verilmez. Numara profilde ve sağ üstte görünür.
 - **Yönetim paneli (yalnızca yönetici):** varsayılan olarak **#001** numaralı üye yöneticidir. Yönetici tüm üyelerin listesini ve her üyenin verilerini **salt okunur** olarak görür:
   - telefon numarası (kayıtta istenir, SMS gönderilmez)

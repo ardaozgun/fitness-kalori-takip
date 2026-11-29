@@ -1739,3 +1739,50 @@ test('yönetici işlemleri: mesaj/arkadaşlık kısıtlaması, listede gizleme, 
     s.close();
   }
 });
+
+test('verilerimi sıfırla: tüm kayıtlar silinir, hesap/arkadaş/mesaj kalır, hedefler varsayılana döner', async () => {
+  const api = client();
+  const f = client();
+  const u = await reg(api, 'Sıfırcı', 'sifirci@test.com');
+  const uf = await reg(f, 'Dostu', 'sifirci-dost@test.com');
+  // çeşit çeşit veri gir
+  await api('/profile', { method: 'PUT', body: { gender: 'male', height_cm: 180, activity_level: 'active', goal: 'lose', calorie_goal: 2100, protein_pct: 40, carbs_pct: 30, fat_pct: 30 } });
+  await api('/entries', { method: 'POST', body: { date: today, meal: 'lunch', items: [{ food_key: 'elma', grams: 150 }] } });
+  await api('/body', { method: 'POST', body: { date: today, weight_kg: 85 } });
+  await api('/steps', { method: 'PUT', body: { date: today, steps: 9000 } });
+  await api('/menus', { method: 'POST', body: { name: 'Menüm', items: [{ food_key: 'yulaf', grams: 50 }] } });
+  const prog = (await api('/workouts/programs', { method: 'POST', body: { template: 'ppl' } })).data.program;
+  await api('/workouts/schedule', { method: 'PUT', body: { days: [{ weekday: 0, program_id: prog.id, day_index: 0 }] } });
+  await api('/workouts/sessions', { method: 'POST', body: { date: today, exercises: [{ name: 'Squat', sets: [{ reps: 5, weight_kg: 100 }] }] } });
+  await api(`/periods?today=${today}`, { method: 'POST', body: { days: 14 } });
+  // arkadaşlık ve mesaj
+  await f('/friends/requests', { method: 'POST', body: { user_id: u.id } });
+  await api(`/friends/requests/${(await api('/friends')).data.incoming[0].request_id}/accept`, { method: 'POST' });
+  await api(`/chat/${uf.id}/messages`, { method: 'POST', body: { body: 'selam dostum' } });
+
+  // yanlış şifre reddedilir
+  assert.equal((await api('/auth/reset', { method: 'POST', body: { password: 'yanlis1' } })).status, 400);
+  // sıfırla
+  assert.equal((await api('/auth/reset', { method: 'POST', body: { password: '123456' } })).status, 200);
+
+  // tüm kayıtlar gitti
+  assert.equal((await api(`/entries?date=${today}`)).data.entries.length, 0);
+  assert.equal((await api('/body?limit=10')).data.items.length, 0);
+  assert.equal((await api(`/steps?end=${today}&days=7`)).data.today.steps, 0);
+  assert.equal((await api('/menus')).data.menus.length, 0);
+  assert.equal((await api('/workouts/programs')).data.programs.length, 0);
+  assert.equal((await api('/workouts/sessions')).data.sessions.length, 0);
+  assert.equal((await api(`/workouts/schedule?today=${today}`)).data.has_plan, false);
+  assert.equal((await api(`/periods?today=${today}`)).data.active, null);
+  // hedefler varsayılana döndü (profil boş)
+  const prof = (await api('/profile')).data;
+  assert.equal(prof.profile.height_cm, null);
+  assert.equal(prof.profile.goal, 'maintain');
+  assert.equal(prof.profile.protein_pct, 30);
+  // hesap, giriş, üye no korunur
+  assert.equal((await api('/auth/me')).data.user.member_no, u.member_no);
+  assert.equal((await api('/auth/login', { method: 'POST', body: { email: 'sifirci@test.com', password: '123456' } })).status, 200);
+  // arkadaşlık ve mesaj korunur
+  assert.equal((await api('/friends')).data.friends.length, 1);
+  assert.equal((await api(`/chat/${uf.id}/messages`)).data.messages.length, 1);
+});

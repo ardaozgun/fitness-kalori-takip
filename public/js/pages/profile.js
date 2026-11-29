@@ -205,7 +205,8 @@ export async function render(root, ctx) {
         h('button', { class: 'btn', type: 'button', onclick: changePassword }, icon('lock'), 'Şifre değiştir'),
         h('button', { class: 'btn', type: 'button', onclick: () => ctx.logout().catch(errorToast) }, icon('log-out'), 'Çıkış yap'),
         h('span', { class: 'spacer' }),
-        h('button', { class: 'btn btn-danger', type: 'button', onclick: deleteAccount }, 'Hesabı sil')));
+        h('button', { class: 'btn btn-danger', type: 'button', onclick: resetData }, icon('rotate-ccw'), 'Verilerimi sıfırla'),
+        h('button', { class: 'btn btn-danger', type: 'button', onclick: deleteAccount }, icon('trash'), 'Hesabı sil')));
 
     mount(root,
       h('div', { class: 'page-head' }, h('div', {}, h('h1', {}, 'Profil ve hedefler'),
@@ -231,6 +232,36 @@ export async function render(root, ctx) {
         try {
           await api('/auth/password', { method: 'POST', body: { current: current.value, next: next.value } });
           toast('Şifren değiştirildi');
+          return true;
+        } catch (err) {
+          errorToast(err);
+          return false;
+        }
+      },
+    });
+  }
+
+  function resetData() {
+    const pw = h('input', { type: 'password', autocomplete: 'current-password', required: true });
+    const confirmText = h('input', { placeholder: 'SIFIRLA', autocomplete: 'off' });
+    formDialog('Verilerimi sıfırla', h('div', { class: 'stack' },
+      alertBox('danger', null, h('b', {}, 'Sıfırdan başla. '), 'Tüm yemek kayıtların, kilo ve ölçümlerin, antrenmanların, programların, haftalık planın, adımların, form fotoğrafların, menülerin ve dönemlerin kalıcı olarak silinir; hedeflerin varsayılana döner. Bu işlem geri alınamaz.'),
+      h('p', { class: 'small muted' }, 'Hesabın, üye numaran, arkadaşların ve mesajların silinmez.'),
+      field('Onay için şifren', pw),
+      field('Onaylamak için SIFIRLA yaz', confirmText)), {
+      okText: 'Her şeyi sil, sıfırdan başla',
+      async onSubmit() {
+        if (confirmText.value.trim().toLocaleUpperCase('tr') !== 'SIFIRLA') {
+          toast('Onaylamak için SIFIRLA yaz.', 'error');
+          return false;
+        }
+        try {
+          await api('/auth/reset', { method: 'POST', body: { password: pw.value } });
+          toast('Verilerin sıfırlandı; sıfırdan başlıyorsun 🌱');
+          data = await api('/profile');
+          customFoods = (await api('/foods/custom')).foods;
+          if (ctx.loginRequired) privacy = await api('/privacy');
+          draw();
           return true;
         } catch (err) {
           errorToast(err);

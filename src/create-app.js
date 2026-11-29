@@ -414,6 +414,35 @@ export function createApp({ app = express(), db: dbSource, ai, loginRequired = t
     res.json({ ok: true });
   });
 
+  // Verileri sıfırla: hesap, arkadaşlar ve mesajlar kalır; tüm kayıtlar (yemek, kilo, antrenman,
+  // program, plan, adım, fotoğraf, menü, dönem) silinir ve hedefler varsayılana döner — "sıfırdan başla".
+  app.post('/api/auth/reset', requireAuth, authLimiter, async (req, res) => {
+    if (localUser && req.user.email === LOCAL_USER_EMAIL) throw bad('Bu işlem bu hesaba uygulanamaz.');
+    const row = await db.get('SELECT password_hash FROM users WHERE id = ?', req.user.id);
+    if (!verifyPassword(String(req.body?.password || ''), row.password_hash)) throw bad('Şifre hatalı.');
+    const id = req.user.id;
+    await db.batch([
+      ['DELETE FROM entries WHERE user_id = ?', id],
+      ['DELETE FROM meal_photos WHERE user_id = ?', id],
+      ['DELETE FROM custom_foods WHERE user_id = ?', id],
+      ['DELETE FROM saved_menus WHERE user_id = ?', id],
+      ['DELETE FROM body_metrics WHERE user_id = ?', id],
+      ['DELETE FROM workout_sessions WHERE user_id = ?', id],
+      ['DELETE FROM workout_programs WHERE user_id = ?', id],
+      ['DELETE FROM workout_schedule WHERE user_id = ?', id],
+      ['DELETE FROM steps WHERE user_id = ?', id],
+      ['DELETE FROM progress_photos WHERE user_id = ?', id],
+      ['DELETE FROM diet_periods WHERE user_id = ?', id],
+      ['DELETE FROM activity WHERE user_id = ?', id],
+      ['DELETE FROM telegram_prompts WHERE user_id = ?', id],
+      ['DELETE FROM telegram_pending WHERE user_id = ?', id],
+      // profil hedefleri varsayılana döner (satırı silip boş bir satır eklenir → tablo varsayılanları)
+      ['DELETE FROM profiles WHERE user_id = ?', id],
+      ['INSERT INTO profiles (user_id) VALUES (?)', id],
+    ]);
+    res.json({ ok: true });
+  });
+
   // Bundan sonraki tüm /api uçları giriş gerektirir
   // (Telegram webhook'u ve gece görevi oturumla değil, gizli anahtarla doğrulanır)
   const PUBLIC_API = new Set(['/telegram/webhook', '/telegram/cron']);
