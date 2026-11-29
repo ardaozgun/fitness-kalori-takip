@@ -213,6 +213,7 @@ async function render() {
     }
     state.cleanup = cleanup;
   } catch (err) {
+    if (err?.status === 401) return; // oturum kapandı (ör. ban): giriş sayfasına yönlendirildi
     console.error(err);
     errorToast(err);
     mount(root, h('div', { class: 'card' }, emptyState('alert', 'Sayfa yüklenemedi', err.message,

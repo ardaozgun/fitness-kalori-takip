@@ -1222,3 +1222,22 @@ button.wc-cell:hover { border-color: var(--border-strong); }
 .quick-summary .ex-row { padding: 7px 0; }
 button.wp-day { font: inherit; text-align: left; cursor: pointer; }
 button.wp-day:hover { border-color: var(--border-strong); transform: translateY(-1px); }
+
+/* çevrimiçi, üye listesi, duyuru, telegram */
+.online-pill { display: inline-flex; align-items: center; gap: 7px; font-size: 0.78rem; font-weight: 650; color: var(--good); background: var(--good-soft); padding: 4px 10px; border-radius: 999px; white-space: nowrap; }
+.online-pill.lg { font-size: 0.86rem; padding: 8px 14px; }
+.online-pill i { width: 8px; height: 8px; border-radius: 50%; background: #22c55e; box-shadow: 0 0 0 0 rgba(34, 197, 94, 0.6); animation: pulse 2s infinite; }
+@keyframes pulse { 0% { box-shadow: 0 0 0 0 rgba(34, 197, 94, 0.55); } 70% { box-shadow: 0 0 0 8px rgba(34, 197, 94, 0); } 100% { box-shadow: 0 0 0 0 rgba(34, 197, 94, 0); } }
+.member-list { max-height: 420px; overflow-y: auto; margin: 0 -4px; padding: 0 4px; }
+.member-list .person-row { padding: 9px 0; }
+.add-btn .icon { stroke-width: 2.6; }
+.announce {
+  display: flex; gap: 12px; align-items: flex-start; padding: 14px 16px; border-radius: 16px; margin-bottom: 16px;
+  background: linear-gradient(135deg, color-mix(in srgb, var(--warn-soft) 90%, var(--surface)), var(--surface)); border: 1px solid color-mix(in srgb, var(--warn) 30%, var(--border));
+}
+.announce .txt { flex: 1; min-width: 0; white-space: pre-wrap; overflow-wrap: anywhere; }
+.announce .txt b { display: block; font-size: 0.78rem; text-transform: uppercase; letter-spacing: 0.05em; color: var(--warn); margin-bottom: 2px; }
+.tg-features { list-style: none; padding: 0; margin: 0 0 14px; display: grid; gap: 8px; font-size: 0.88rem; color: var(--text-2); }
+.tg-features li { display: flex; gap: 8px; align-items: flex-start; }
+.tg-features .icon { color: var(--t-blue); margin-top: 2px; }
+.banned-row td { opacity: 0.6; }

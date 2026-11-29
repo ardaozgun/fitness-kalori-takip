@@ -8,7 +8,7 @@ export function personAvatar(p, size = 'md', lastSeen) {
 }
 
 export async function render(root, ctx) {
-  const data = await api(`/friends?today=${todayStr()}`);
+  const [data, directory] = await Promise.all([api(`/friends?today=${todayStr()}`), api('/users')]);
   const me = data.me;
 
   const query = h('input', { placeholder: 'Üye no (#003) ya da e-posta', 'aria-label': 'Arkadaşın üye numarası ya da e-postası', autocomplete: 'off', maxlength: '120' });
@@ -102,6 +102,41 @@ export async function render(root, ctx) {
         icon('chevron-right', { cls: 'muted' }));
     })) : emptyState('user-plus', 'Henüz arkadaşın yok', 'Arkadaşının üye numarasını (ör. #003) ya da e-postasını yukarıya yazarak istek gönder.'));
 
+  /* ── tüm üyeler: + ile arkadaş ekle ── */
+  const memberSearch = h('input', { type: 'search', placeholder: 'Ad ya da üye no ile ara…', 'aria-label': 'Üye ara', autocomplete: 'off' });
+  const memberList = h('div', { class: 'member-list' });
+  const relationBtn = (u) => {
+    if (u.relation === 'me') return h('span', { class: 'badge' }, 'Sen');
+    if (u.relation === 'friend') return h('a', { class: 'btn btn-icon btn-sm btn-ghost', href: `#/arkadas?id=${u.id}`, title: 'Arkadaşın', 'aria-label': `${u.name} profili` }, icon('user-check'));
+    if (u.relation === 'outgoing') return h('span', { class: 'badge', title: 'Onay bekliyor' }, icon('clock'), 'İstek gitti');
+    if (u.relation === 'incoming') {
+      return h('button', { class: 'btn btn-sm btn-primary', type: 'button', onclick: act(() => api(`/friends/requests/${u.request_id}/accept`, { method: 'POST' }), `${u.name} ile artık arkadaşsınız 🎉`) }, icon('check'), 'Kabul et');
+    }
+    return h('button', {
+      class: 'btn btn-icon btn-sm btn-soft add-btn', type: 'button', title: 'Arkadaş olarak ekle', 'aria-label': `${u.name} kişisini arkadaş ekle`,
+      onclick: act(() => api('/friends/requests', { method: 'POST', body: { user_id: u.id } }), `${u.name} kişisine istek gönderildi`),
+    }, icon('plus'));
+  };
+  const drawMembers = () => {
+    const q = memberSearch.value.trim().toLocaleLowerCase('tr').replace(/^#/, '');
+    const list = directory.users
+      .filter((u) => !q || u.name.toLocaleLowerCase('tr').includes(q) || String(u.member_no).padStart(3, '0').includes(q))
+      .sort((a, b) => Number(b.online) - Number(a.online) || a.member_no - b.member_no);
+    memberList.replaceChildren(...(list.length ? list.map((u) => h('div', { class: 'person-row' },
+      h('span', { class: `av-wrap${u.online ? ' online' : ''}` }, avatar(u.name, u.id, '')),
+      h('div', { class: 'info' }, h('div', { class: 'name' }, u.name, h('span', { class: 'member-badge' }, memberNo(u.member_no))),
+        h('div', { class: 'meta' }, u.online ? 'Çevrimiçi' : u.relation === 'friend' ? 'Arkadaşın' : '')),
+      relationBtn(u))) : [h('p', { class: 'small muted', style: { padding: '8px 0' } }, 'Eşleşen üye yok.')]));
+  };
+  memberSearch.addEventListener('input', drawMembers);
+  drawMembers();
+  const membersCard = h('div', { class: 'card' },
+    h('div', { class: 'card-head' },
+      h('div', { class: 'title-row' }, iconTile('users', 'violet', 'sm'), h('div', {}, h('h2', {}, 'Tüm üyeler'), h('div', { class: 'sub' }, `${directory.total} üye`))),
+      h('span', { class: 'online-pill' }, h('i', {}), `${directory.online_count} çevrimiçi`)),
+    h('div', { class: 'input-icon', style: { marginBottom: '6px' } }, icon('search'), memberSearch),
+    memberList);
+
   const outgoing = data.outgoing.length ? h('div', { class: 'card' },
     h('div', { class: 'card-head' }, h('h2', {}, 'Gönderdiğin istekler'), h('span', { class: 'sub' }, 'Onay bekliyor')),
     data.outgoing.map((r) => h('div', { class: 'person-row' },
@@ -115,7 +150,9 @@ export async function render(root, ctx) {
   mount(root,
     h('div', { class: 'page-head' },
       h('div', {}, h('h1', {}, 'Arkadaşlar'), h('p', { class: 'muted' }, 'Arkadaşlarını ekle, antrenmanlarını gör, birlikte motive olun.')),
-      h('a', { class: 'btn', href: '#/sohbet' }, icon('message-circle'), 'Sohbet')),
+      h('div', { class: 'row' },
+        h('span', { class: 'online-pill lg', title: 'Son 3 dakikada uygulamayı açık tutan üyeler' }, h('i', {}), `Şu an ${directory.online_count} kişi çevrimiçi`),
+        h('a', { class: 'btn', href: '#/sohbet' }, icon('message-circle'), 'Sohbet'))),
     h('div', { class: 'card', style: { marginBottom: '16px' } },
       h('div', { class: 'grid grid-2', style: { alignItems: 'center' } },
         h('div', {},
@@ -132,6 +169,7 @@ export async function render(root, ctx) {
     h('div', { class: 'grid grid-main' },
       h('div', { class: 'stack' }, incoming, feed),
       h('div', { class: 'stack' },
+        membersCard,
         leaderboard,
         friendsCard,
         outgoing,

@@ -1,12 +1,14 @@
-/** Telegram botu: şimdilik "Yakında" tanıtımı (bağlantı henüz yok). */
-import { h, icon } from '../ui.js';
+/**
+ * Telegram botu kartı: bot ayarlı değilse "Yakında", ayarlıysa bağlama / bağlı durum.
+ */
+import { api } from '../api.js';
+import { h, icon, toast, errorToast, confirmDialog } from '../ui.js';
 
 const FEATURES = [
-  ['utensils', 'Yediğini yaz', '"2 yumurta, 1 dilim ekmek" yaz; bot anlayıp Kalori sayfana eklesin.'],
-  ['bookmark', 'Menülerim', 'Kayıtlı menülerini düğme olarak gör, tek dokunuşla ekle.'],
+  ['footprints', 'Gece adım sorusu', 'Her gece 23:59\'da "bugün kaç adım attın?" diye sorar; sabah cevap versen de o güne yazar.'],
   ['dumbbell', 'Bugünkü programım', 'Haftalık planındaki günün antrenmanı (ör. PPL → Bacak, Üst/Alt → Alt) ve hareketleri.'],
-  ['footprints', 'Adım ve kilo', 'Günün adımını ya da kilonu tek mesajla gir.'],
-  ['bell', 'Hatırlatmalar', 'Antrenman günü ve öğün kaydı hatırlatmaları.'],
+  ['bell', 'Duyurular', 'Site duyuruları Telegram\'a da gelir.'],
+  ['utensils', 'Yakında', 'Yemek yazarak ekleme ve kayıtlı menülerden ekleme.'],
 ];
 
 export function telegramSoonDialog() {
@@ -16,7 +18,7 @@ export function telegramSoonDialog() {
     h('div', { class: 'row nowrap', style: { justifyContent: 'space-between' } },
       h('div', { class: 'row nowrap' }, h('span', { class: 'ico-tile tone-blue' }, icon('send')), h('div', {}, h('h2', {}, 'Telegram botu'), h('span', { class: 'badge info' }, 'Yakında'))),
       h('button', { class: 'btn btn-icon btn-ghost', type: 'button', 'aria-label': 'Kapat', onclick: close }, icon('x'))),
-    h('p', { class: 'small muted' }, 'Uygulamayı açmadan Telegram\'dan kullanabileceksin. Planlanan özellikler:'),
+    h('p', { class: 'small muted' }, 'Site yöneticisi botu ayarladığında buradan bağlanabileceksin. Özellikler:'),
     h('div', { class: 'stack-sm' }, FEATURES.map(([ico, title, text]) => h('div', { class: 'row nowrap', style: { alignItems: 'flex-start' } },
       h('span', { class: 'ico-tile sm tone-gray' }, icon(ico)),
       h('div', {}, h('b', {}, title), h('div', { class: 'small muted' }, text))))),
@@ -26,12 +28,96 @@ export function telegramSoonDialog() {
   dlg.showModal();
 }
 
-/** Kart görünümü (Daha ve Profil sayfaları) */
+/** Profil / Daha sayfası kartı */
 export function telegramCard() {
-  return h('button', { type: 'button', class: 'card flat row nowrap telegram-card', onclick: telegramSoonDialog },
-    h('span', { class: 'ico-tile tone-blue' }, icon('send')),
-    h('div', { style: { flex: 1, minWidth: 0, textAlign: 'left' } },
-      h('div', { class: 'row', style: { gap: '8px' } }, h('b', {}, 'Telegram botu'), h('span', { class: 'badge info' }, 'Yakında')),
-      h('div', { class: 'small muted' }, 'Yemeğini yaz, menülerinden ekle, bugünkü antrenman programını gör.')),
-    icon('chevron-right', { cls: 'muted' }));
+  const el = h('div', { class: 'card telegram-box' });
+  let pollTimer = null;
+  const stopPoll = () => { if (pollTimer) clearInterval(pollTimer); pollTimer = null; };
+
+  const head = (status, badge) => h('div', { class: 'card-head' },
+    h('div', { class: 'title-row' }, h('span', { class: 'ico-tile sm tone-blue' }, icon('send')),
+      h('div', {}, h('h2', {}, 'Telegram botu'), h('div', { class: 'sub' }, status))),
+    badge);
+
+  async function draw() {
+    let st;
+    try {
+      st = await api('/telegram/status');
+    } catch {
+      st = { enabled: false };
+    }
+    if (!st.enabled) {
+      stopPoll();
+      el.replaceChildren(
+        head('Adımını, programını ve duyuruları Telegram\'dan takip et', h('span', { class: 'badge info' }, 'Yakında')),
+        h('button', { class: 'btn btn-sm', type: 'button', onclick: telegramSoonDialog }, icon('info'), 'Neler gelecek?'));
+      return;
+    }
+    if (!st.linked) {
+      const connect = h('button', { class: 'btn btn-primary', type: 'button' }, icon('send'), 'Telegram\'ı bağla');
+      const area = h('div');
+      connect.addEventListener('click', async () => {
+        connect.disabled = true;
+        try {
+          const { url } = await api('/telegram/link', { method: 'POST' });
+          area.replaceChildren(h('div', { class: 'alert info', style: { marginTop: '12px' } }, h('span', { class: 'ico' }, icon('info')),
+            h('div', {},
+              h('b', {}, 'Son adım: '), 'Aşağıdaki düğmeyle Telegram\'ı aç ve ', h('b', {}, 'BAŞLAT'), '\'a bas. Bağlantı 15 dakika geçerli.',
+              h('div', { style: { marginTop: '10px' } }, h('a', { class: 'btn btn-primary', href: url, target: '_blank', rel: 'noopener' }, icon('send'), `@${st.bot_username} botunu aç`)))));
+          stopPoll();
+          const started = Date.now();
+          pollTimer = setInterval(async () => {
+            if (!el.isConnected || Date.now() - started > 15 * 60_000) return stopPoll();
+            const now = await api('/telegram/status').catch(() => null);
+            if (now?.linked) {
+              stopPoll();
+              toast('Telegram bağlandı ✓');
+              draw();
+            }
+          }, 3000);
+        } catch (err) {
+          errorToast(err);
+          connect.disabled = false;
+        }
+      });
+      el.replaceChildren(
+        head(`@${st.bot_username || 'bot'} · bağlı değil`, null),
+        h('ul', { class: 'tg-features' }, FEATURES.slice(0, 3).map(([ico, title, text]) => h('li', {}, icon(ico), h('span', {}, h('b', {}, title), ' — ', text)))),
+        connect,
+        area);
+      return;
+    }
+    stopPoll();
+    const toggle = h('input', { type: 'checkbox', role: 'switch', 'aria-label': 'Gece adım sorusu' });
+    toggle.checked = st.steps_reminder;
+    toggle.addEventListener('change', async () => {
+      try {
+        await api('/telegram/settings', { method: 'PUT', body: { steps_reminder: toggle.checked } });
+        toast(toggle.checked ? 'Gece adım sorusu açık' : 'Gece adım sorusu kapalı');
+      } catch (err) {
+        toggle.checked = !toggle.checked;
+        errorToast(err);
+      }
+    });
+    el.replaceChildren(
+      head(`Bağlı${st.username ? ` · @${st.username}` : ''}`, h('span', { class: 'badge good' }, icon('check'), 'Bağlı')),
+      h('label', { class: 'switch' }, h('div', { class: 'txt' }, h('b', {}, 'Her gece 23:59\'da adımımı sor'), h('span', {}, 'Sabah cevap versen de sorulduğu güne kaydedilir.')), toggle),
+      h('div', { class: 'row', style: { marginTop: '12px' } },
+        st.bot_username ? h('a', { class: 'btn btn-sm', href: `https://t.me/${st.bot_username}`, target: '_blank', rel: 'noopener' }, icon('send'), 'Botu aç') : null,
+        h('button', {
+          class: 'btn btn-sm btn-ghost btn-danger', type: 'button',
+          onclick: async () => {
+            if (!(await confirmDialog('Telegram bağlantısı kaldırılsın mı? Bot artık sana mesaj göndermez.', { okText: 'Kaldır', danger: true }))) return;
+            try {
+              await api('/telegram/link', { method: 'DELETE' });
+              toast('Telegram bağlantısı kaldırıldı');
+              draw();
+            } catch (err) {
+              errorToast(err);
+            }
+          },
+        }, 'Bağlantıyı kaldır')));
+  }
+  draw();
+  return el;
 }

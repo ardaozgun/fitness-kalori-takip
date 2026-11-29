@@ -4,7 +4,7 @@
 import { api } from '../api.js';
 import {
   h, mount, MEALS, todayStr, addDays, fmt0, fmt1, fmtShortDate, fmtFullDate, relativeDay, stat, alertBox, loading,
-  memberNo, errorToast, progressBar, formatPhone, fmtDuration, confirmDialog, toast, icon, emptyState,
+  memberNo, errorToast, progressBar, formatPhone, fmtDuration, confirmDialog, toast, icon, emptyState, formDialog, field, iconTile,
 } from '../ui.js';
 
 const GOALS = { lose: 'Kilo vermek', maintain: 'Kiloyu korumak', gain: 'Kilo almak' };
@@ -46,7 +46,11 @@ export async function render(root, ctx) {
 
 async function renderList(root, ctx) {
   mount(root, loading('Üyeler yükleniyor…'));
-  const data = await api(`/admin/users?today=${todayStr()}`);
+  const [data, tgInfo, anns] = await Promise.all([
+    api(`/admin/users?today=${todayStr()}`),
+    api('/admin/telegram').catch(() => ({ enabled: false })),
+    api('/admin/announcements').catch(() => ({ announcements: [] })),
+  ]);
   const t = data.totals;
   const search = h('input', { type: 'search', placeholder: 'Ad, e-posta, telefon ya da üye no ile ara…', autocomplete: 'off', 'aria-label': 'Üye ara' });
   const tbody = h('tbody');
@@ -59,13 +63,15 @@ async function renderList(root, ctx) {
       || (u.phone || '').includes(q.replace(/\D/g, '') || '¤')
       || String(u.member_no).padStart(3, '0').includes(q));
     tbody.replaceChildren(...(rows.length ? rows.map((u) => h('tr', {
-      class: 'clickable', tabindex: '0',
+      class: `clickable${u.banned_at ? ' banned-row' : ''}`, tabindex: '0',
       onclick: () => ctx.navigate(`/yonetim?uye=${u.id}`),
       onkeydown: (e) => { if (e.key === 'Enter') ctx.navigate(`/yonetim?uye=${u.id}`); },
     },
     h('td', { class: 'num' }, h('b', {}, memberNo(u.member_no))),
     h('td', {}, u.local ? 'Girişsiz mod kullanıcısı' : u.name,
       u.is_admin ? h('span', { class: 'badge info', style: { marginLeft: '6px' } }, 'Yönetici') : null,
+      u.banned_at ? h('span', { class: 'badge danger', style: { marginLeft: '6px' }, title: u.ban_reason || '' }, 'Banlı') : null,
+      u.telegram_linked ? h('span', { class: 'badge', style: { marginLeft: '6px' }, title: 'Telegram bağlı' }, icon('send')) : null,
       u.demo ? h('span', { class: 'badge warn', style: { marginLeft: '6px' } }, 'Demo') : null),
     h('td', { class: 'num' }, formatPhone(u.phone) || '—'),
     h('td', {}, u.local ? '—' : u.email),
@@ -111,6 +117,8 @@ async function renderList(root, ctx) {
       h('div', { class: 'row' },
         demoCount ? h('button', { class: 'btn btn-sm btn-ghost btn-danger', type: 'button', onclick: deleteDemos }, `Demo hesapları sil (${demoCount})`) : null)),
     h('div', { class: 'stack' },
+      broadcastCard(ctx, anns.announcements, tgInfo),
+      telegramAdminCard(ctx, tgInfo),
       h('div', { class: 'card' },
         h('div', { class: 'stat-tiles' },
           stat('Toplam üye', fmt0(t.users)),
@@ -318,8 +326,137 @@ async function renderMember(root, ctx, id) {
         h('h1', {}, `${memberNo(user.member_no)} · ${user.local ? 'Girişsiz mod kullanıcısı' : user.name}`,
           user.is_admin ? h('span', { class: 'badge info', style: { marginLeft: '8px', verticalAlign: 'middle' } }, 'Yönetici') : null),
         h('p', { class: 'muted' }, user.local ? 'Giriş kapalıyken kullanılan ortak hesap' : [user.email, formatPhone(user.phone)].filter(Boolean).join(' · '), ` · Kayıt: ${fmtDateTime(user.created_at)}`)),
-      h('span', { class: 'badge' }, icon('eye'), 'Salt okunur')),
-    h('div', { class: 'stack' }, usageCard, profileCard, fitnessCard, summaryCard, dayCard, bodyCard, menusCard));
+      h('div', { class: 'row' },
+        h('span', { class: 'badge' }, icon('eye'), 'Salt okunur'),
+        user.is_admin || user.local ? null : user.banned_at
+          ? h('button', { class: 'btn btn-sm', type: 'button', onclick: () => unbanUser(ctx, user) }, icon('rotate-ccw'), 'Banı kaldır')
+          : h('button', { class: 'btn btn-sm btn-danger', type: 'button', onclick: () => banUser(ctx, user) }, icon('user-x'), 'Banla'))),
+    user.banned_at ? alertBox('danger', null, h('b', {}, 'Bu üye banlı. '), `${fmtDateTime(user.banned_at)} tarihinde banlandı.${user.ban_reason ? ` Sebep: ${user.ban_reason}` : ''} Giriş yapamaz, diğer üyelerin listelerinde görünmez.`) : null,
+    h('div', { class: 'stack', style: { marginTop: user.banned_at ? '16px' : 0 } }, usageCard, profileCard, fitnessCard, summaryCard, dayCard, bodyCard, menusCard));
   drawDay();
   return undefined;
 }
+
+/* ─────────────────────────── Ban ─────────────────────────── */
+function banUser(ctx, user) {
+  const reason = h('input', { maxlength: '300', placeholder: 'İsteğe bağlı: ör. uygunsuz mesajlar' });
+  formDialog(`${user.name} banlansın mı?`, h('div', { class: 'stack' },
+    h('p', { class: 'small muted' }, 'Banlanan üye hemen tüm cihazlardan çıkarılır, tekrar giriş yapamaz ve diğer üyelerin listelerinde görünmez. Verileri silinmez; banı istediğin zaman kaldırabilirsin.'),
+    field('Sebep (üyeye giriş yaparken gösterilir)', reason)), {
+    okText: 'Banla',
+    async onSubmit() {
+      try {
+        await api(`/admin/users/${user.id}/ban`, { method: 'POST', body: { reason: reason.value } });
+        toast(`${user.name} banlandı`);
+        ctx.navigate(`/yonetim?uye=${user.id}&keepScroll=1`);
+        return true;
+      } catch (err) {
+        errorToast(err);
+        return false;
+      }
+    },
+  });
+}
+
+async function unbanUser(ctx, user) {
+  if (!(await confirmDialog(`${user.name} kullanıcısının banı kaldırılsın mı?`, { okText: 'Banı kaldır' }))) return;
+  try {
+    await api(`/admin/users/${user.id}/unban`, { method: 'POST' });
+    toast('Ban kaldırıldı');
+    ctx.navigate(`/yonetim?uye=${user.id}&keepScroll=1`);
+  } catch (err) {
+    errorToast(err);
+  }
+}
+
+/* ─────────────────────────── Herkese duyuru ─────────────────────────── */
+function broadcastCard(ctx, announcements, tgInfo) {
+  const body = h('textarea', { maxlength: '1000', placeholder: 'Tüm üyelere duyuru yaz… (Panel sayfasının en üstünde görünür)', style: { minHeight: '84px' } });
+  const tgBox = h('input', { type: 'checkbox' });
+  const send = h('button', { class: 'btn btn-primary', type: 'submit' }, icon('send'), 'Herkese gönder');
+  const form = h('form', { class: 'stack-sm' },
+    body,
+    h('div', { class: 'row', style: { justifyContent: 'space-between' } },
+      tgInfo.enabled ? h('label', { class: 'row nowrap small', style: { gap: '8px', cursor: 'pointer' } }, tgBox, `Telegram'a da gönder (${fmt0(tgInfo.linked_users || 0)} bağlı üye)`) : h('span', { class: 'small muted' }, 'Telegram botu ayarlanınca oraya da gönderebilirsin.'),
+      send));
+  form.addEventListener('submit', async (e) => {
+    e.preventDefault();
+    if (body.value.trim().length < 2) return toast('Duyuru metni yaz.', 'error');
+    if (!(await confirmDialog('Bu duyuru tüm üyelere gösterilsin mi?', { okText: 'Gönder' }))) return;
+    send.disabled = true;
+    try {
+      const res = await api('/admin/announcements', { method: 'POST', body: { body: body.value, telegram: tgBox.checked } });
+      toast(`Duyuru yayınlandı${tgBox.checked ? ` · Telegram'da ${res.telegram_sent} kişiye gitti` : ''}`);
+      ctx.navigate('/yonetim?keepScroll=1');
+    } catch (err) {
+      errorToast(err);
+      send.disabled = false;
+    }
+  });
+  const list = announcements.slice(0, 5);
+  return h('div', { class: 'card' },
+    h('div', { class: 'card-head' }, h('div', { class: 'title-row' }, iconTile('bell', 'amber', 'sm'), h('div', {}, h('h2', {}, 'Herkese duyuru'), h('div', { class: 'sub' }, 'Üyeler Panel\'in en üstünde görür, kapatana kadar kalır')))),
+    form,
+    list.length ? h('div', { style: { marginTop: '14px' } }, list.map((a) => h('div', { class: 'period-hist' },
+      h('div', { class: 'info' }, h('div', { style: { whiteSpace: 'pre-wrap', overflowWrap: 'anywhere' } }, a.body),
+        h('div', { class: 'meta' }, `${fmtDateTime(a.created_at)} · ${a.reads} kişi kapattı`)),
+      a.active
+        ? h('button', {
+          class: 'btn btn-sm btn-ghost', type: 'button',
+          onclick: async () => {
+            try {
+              await api(`/admin/announcements/${a.id}`, { method: 'DELETE' });
+              toast('Duyuru kaldırıldı');
+              ctx.navigate('/yonetim?keepScroll=1');
+            } catch (err) {
+              errorToast(err);
+            }
+          },
+        }, 'Kaldır')
+        : h('span', { class: 'badge' }, 'Kaldırıldı')))) : null);
+}
+
+/* ─────────────────────────── Telegram kurulumu ─────────────────────────── */
+function telegramAdminCard(ctx, info) {
+  if (!info.enabled) {
+    return h('div', { class: 'card' },
+      h('div', { class: 'card-head' }, h('div', { class: 'title-row' }, iconTile('send', 'blue', 'sm'), h('div', {}, h('h2', {}, 'Telegram botu'), h('div', { class: 'sub' }, 'Kapalı')))),
+      h('ol', { class: 'small', style: { margin: 0, paddingLeft: '18px', display: 'grid', gap: '6px' } },
+        h('li', {}, 'Telegram\'da ', h('b', {}, '@BotFather'), '\'a yaz → /newbot → bota bir ad ve kullanıcı adı ver (sonu "bot" ile bitmeli) → verdiği token\'ı kopyala.'),
+        h('li', {}, 'Vercel → projen → Settings → Environment Variables: ', h('code', {}, 'TELEGRAM_BOT_TOKEN'), ' = token, ', h('code', {}, 'CRON_SECRET'), ' = uzun rastgele bir metin.'),
+        h('li', {}, 'Deployments → son yayının yanındaki ⋯ → Redeploy.'),
+        h('li', {}, 'Bu sayfaya dönüp "Webhook\'u kur"a bas.')));
+  }
+  const wh = info.webhook || {};
+  const ok = Boolean(wh.url);
+  const setup = async () => {
+    try {
+      const res = await api('/admin/telegram/setup', { method: 'POST' });
+      toast(`Webhook kuruldu: ${res.url}`);
+      ctx.navigate('/yonetim?keepScroll=1');
+    } catch (err) {
+      errorToast(err);
+    }
+  };
+  const test = async () => {
+    try {
+      const res = await api('/admin/telegram/test', { method: 'POST' });
+      toast(res.result === 'sent' ? 'Adım sorusu Telegram\'ına gönderildi' : 'Gönderilemedi');
+    } catch (err) {
+      errorToast(err);
+    }
+  };
+  return h('div', { class: 'card' },
+    h('div', { class: 'card-head' },
+      h('div', { class: 'title-row' }, iconTile('send', 'blue', 'sm'), h('div', {}, h('h2', {}, `Telegram botu${info.bot_username ? ` · @${info.bot_username}` : ''}`),
+        h('div', { class: 'sub' }, `${fmt0(info.linked_users)} üye bağlı · saat dilimi ${info.time_zone}`))),
+      h('div', { class: 'row' },
+        h('button', { class: `btn btn-sm${ok ? '' : ' btn-primary'}`, type: 'button', onclick: setup }, icon('refresh-cw'), ok ? 'Webhook\'u yenile' : 'Webhook\'u kur'),
+        h('button', { class: 'btn btn-sm', type: 'button', onclick: test, title: 'Gece sorusunu şimdi kendi Telegram\'ına gönder' }, icon('footprints'), 'Bana şimdi sor'))),
+    h('div', { class: 'stat-tiles' },
+      textStat('Webhook', ok ? 'Kurulu ✓' : 'Kurulmadı'),
+      textStat('Gece sorusu (23:59)', info.cron_ready ? 'Hazır ✓' : 'CRON_SECRET eksik'),
+      wh.last_error ? textStat('Son hata', wh.last_error) : null),
+    h('p', { class: 'tiny muted', style: { marginTop: '10px' } }, 'Not: Vercel\'in ücretsiz planında zamanlanmış görev belirtilen saatte değil, o saat içinde (23:00–23:59 arası) çalışabilir.'));
+}
+

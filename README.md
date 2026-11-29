@@ -36,7 +36,13 @@ Antrenman, kalori, makro, kilo ve vücut yağ oranı takip uygulaması. Arkadaş
   - Geçmiş dönemlerin analizleri saklanır.
 - **Adım:** günlük adımı elle gir (telefonun ya da saatinin gösterdiği sayı), hızlı ekle (+1.000 gibi) ve hedef belirle. Yaklaşık km ve kalori hesaplanır; 30 günlük grafik gösterilir. Antrenman paylaşımı açıksa arkadaşların bugünkü adımını görür.
 - **Form fotoğrafları:** ön, yan ve arka pozlarda güncel form fotoğrafı yükle. Fotoğraflar tarih sırasıyla görünür, o günkü kilo otomatik eklenir. **Önce / sonra** karşılaştırması yapılabilir. Fotoğraflar tarayıcıda küçültülür ve **yalnızca sahibine görünür**: arkadaşlar ve yönetici göremez, yönetici sadece sayısını görür.
-- **Telegram botu (yakında):** Profil ve Daha sayfasında tanıtım kartı var. Planlanan özellikler: yemek yazarak ekleme, kayıtlı menülerden ekleme, "bugünkü programım" ve hatırlatmalar.
+- **Telegram botu** (kurulumu aşağıda):
+  - Profil → **Telegram'ı bağla** ile hesap tek dokunuşla bağlanır.
+  - Bot her gece **23:59'da** (Türkiye saati) "Bugün kaç adım attın?" diye sorar. Sadece sayıyı yazmak yeterlidir (8500, 8.500…). Cevap ertesi sabah yazılsa bile **sorunun sorulduğu güne** kaydedilir: 1 Ocak 23:59'da sorulan soruya 2 Ocak sabahı cevap verilirse 1 Ocak'a yazılır.
+  - **📋 Bugünkü programım:** haftalık plandaki günün antrenmanını ve hareketlerini gösterir (PPL'de Bacak, Üst/Alt'ta Alt gibi).
+  - `/adim 8500` bugüne yazar. `/durdur` ve `/baslat` gece sorusunu kapatıp açar.
+  - Yönetici duyuruları Telegram'a da gönderebilir.
+- **Tüm üyeler ve çevrimiçi sayısı:** Arkadaşlar sayfasında anlık çevrimiçi üye sayısı (son 3 dakikada uygulamayı açık tutanlar) ve tüm üyelerin listesi görünür. Listede **+** ile arkadaşlık isteği gönderilir; gelen isteği oradan kabul etmek de mümkündür.
 - **Arkadaşlar:**
   - Arkadaşını **üye numarasıyla** (#003) ya da e-postasıyla ekle. İstekler kabul edilebilir, reddedilebilir ya da iptal edilebilir. Karşılıklı istek gönderilirse doğrudan arkadaş olursunuz.
   - **Arkadaş akışı:** arkadaşların son 14 günde yaptığı antrenmanlar.
@@ -70,6 +76,8 @@ Antrenman, kalori, makro, kilo ve vücut yağ oranı takip uygulaması. Arkadaş
   - sitede geçirdiği süre (bugün, 7 gün, 30 gün, toplam ve son 14 günün dakikaları) ve son görülme zamanı
   - profil, hedefler, gün gün yedikleri ve fotoğrafları, vücut ölçümleri, menüleri ve 30 günlük özeti
   - antrenmanları ve programları, arkadaşları, paylaşım ayarları ve mesaj **sayıları** (mesaj içerikleri yönetim panelinde gösterilmez)
+  - **Herkese duyuru:** Yönetim sayfasının en üstünden yazılır. Üyeler Panel'in en üstünde görür ve kapatana kadar kalır. İstenirse Telegram'a da gönderilir.
+  - **Ban:** üye detayında "Banla" (isteğe bağlı sebep) ve "Banı kaldır" düğmeleri var. Banlanan üye tüm cihazlardan çıkarılır, giriş yapamaz (sebep gösterilir), diğer üyelerin listelerinde görünmez ve botu kullanamaz. Verileri silinmez.
   
   Süre, sayfa açık ve ekranda görünürken dakikada bir sayılır. Şifreler hiçbir zaman gösterilmez. Kayıt formunda kullanıcıya bu durum açıkça yazılır. Yöneticiyi e-postayla belirlemek için `ADMIN_EMAILS=ornek@mail.com` ayarlanabilir; virgülle birden fazla adres yazılabilir. Fotoğrafla eklenen öğünlerin fotoğrafı bölümde görünür.
 - **Vücut ölçümleri:** kilo, yağ oranı, kas kütlesi, su oranı, bel, kalça, boyun, göğüs, kol ve bacak ölçüleri. Bel, boyun ve kalça ölçülerinden **US Navy yöntemiyle yağ oranı** hesaplanır. Ayrıca VKİ, yağsız kütle, yağ kütlesi, FFMI, bel/boy oranı ve ideal kilo aralığı gösterilir.
@@ -108,6 +116,18 @@ Sarı "Veritabanı bağlı değil" uyarısı kaybolduysa bağlantı tamamdır. K
 > Turso kullanmak istersen `TURSO_DATABASE_URL` ve `TURSO_AUTH_TOKEN` değişkenleri de desteklenir.
 
 GitHub'a her push'tan sonra Vercel siteyi otomatik günceller.
+
+## Telegram botunu kurmak
+
+1. Telegram'da **@BotFather**'a yaz → `/newbot` → bota bir ad ver (ör. FitTakip) → kullanıcı adı ver (sonu `bot` ile bitmeli, ör. `FitTakipArdaBot`). BotFather'ın verdiği **token**'ı kopyala.
+2. Vercel → projen → **Settings → Environment Variables**:
+   - `TELEGRAM_BOT_TOKEN` = token
+   - `CRON_SECRET` = uzun, rastgele bir metin (ör. 40 karakterlik harf-rakam karışımı). Vercel gece görevini bu anahtarla çağırır.
+3. **Deployments** → son yayının yanındaki ⋯ → **Redeploy**.
+4. Siteye yönetici olarak gir → **Yönetim → Telegram botu → "Webhook'u kur"**.
+5. **Profil → "Telegram'ı bağla"** → açılan bağlantıyla botu aç → **BAŞLAT**. Denemek için Yönetim'deki "Bana şimdi sor" düğmesine bas.
+
+Gece sorusu `vercel.json` içindeki zamanlanmış görevle (her gün 20:59 UTC = 23:59 Türkiye) gönderilir. Vercel'in ücretsiz planında görev tam o dakikada değil, o saat içinde (23:00–23:59 arası) çalışabilir. Cevap her durumda o günün tarihine yazılır.
 
 ## Kendi bilgisayarında çalıştırma
 
@@ -148,6 +168,9 @@ Vercel'de yayınladıysan telefondan `https://<proje-adın>.vercel.app` adresine
 | `POSTGRES_URL` | — | Vercel'in Supabase entegrasyonunun eklediği adres (otomatik tanınır) |
 | `TURSO_DATABASE_URL` / `TURSO_AUTH_TOKEN` | — | Supabase yerine Turso kullanılacaksa |
 | `ANTHROPIC_API_KEY` | — | Fotoğraf analizi ve yapay zeka yedeği için |
+| `TELEGRAM_BOT_TOKEN` | — | Telegram botu (@BotFather). Boşsa bot kapalıdır |
+| `CRON_SECRET` | — | Gece adım sorusu görevini koruyan anahtar (Vercel Cron) |
+| `APP_TIMEZONE` | Europe/Istanbul | Gece sorusunun ve "bugün"ün saat dilimi |
 | `ADMIN_EMAILS` | — | Yönetici e-posta(ları), virgülle ayrılır. Boşsa #001 numaralı üye yöneticidir |
 | `LOGIN_REQUIRED` | `true` | `false` yapılırsa giriş sayfası kapanır, herkes tek bir ortak kullanıcıyla çalışır |
 | `PORT` | `3000` | Sunucu portu (yalnızca yerel) |
@@ -185,6 +208,9 @@ src/
   fitness-social.js    → antrenman programları/kayıtları/rekorlar, haftalık plan, arkadaşlar, gizlilik ve sohbet API'si
   tracking.js          → adım takibi ve form fotoğrafları
   periods.js           → forma girme dönemi ve dönem analizi
+  community.js         → tüm üyeler, çevrimiçi sayısı, herkese duyuru, ban
+  telegram.js          → Telegram Bot API istemcisi
+  telegram-bot.js      → bot: hesap bağlama, gece adım sorusu, bugünkü program, webhook ve zamanlanmış görev
   exercises-data.js    → hareket kütüphanesi (Türkçe adlar, eş anlamlılar, ipuçları) ve hazır programlar
   exercise-images.js   → hangi harekete hangi görsel karelerinin ait olduğu
   auth.js              → scrypt şifre özeti, oturum çerezi, deneme sınırı

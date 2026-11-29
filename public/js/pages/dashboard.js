@@ -42,7 +42,7 @@ export function macroBars(totals, targets) {
 
 export async function render(root, ctx) {
   const today = todayStr();
-  const [day, body, week, wstats, programs, recent, schedule, periods, stepsData] = await Promise.all([
+  const [day, body, week, wstats, programs, recent, schedule, periods, stepsData, ann] = await Promise.all([
     api(`/entries?date=${today}`),
     api('/body?limit=120'),
     api(`/analytics?days=7&end=${today}`),
@@ -52,6 +52,7 @@ export async function render(root, ctx) {
     api(`/workouts/schedule?today=${today}`),
     api(`/periods?today=${today}`),
     api(`/steps?end=${today}&days=7`),
+    api('/announcements/current').catch(() => ({ announcement: null })),
   ]);
   const t = day.targets;
   const consumed = day.totals.kcal;
@@ -236,7 +237,20 @@ export async function render(root, ctx) {
       h('span', {}, h('i', { class: 'swatch dashed' }), `Hedef (${fmt0(t.calorie_goal)} kcal)`)),
     h('a', { href: '#/analiz', class: 'small', style: { display: 'inline-block', marginTop: '10px' } }, 'Detaylı analiz →')) : null;
 
+  const a = ann.announcement;
+  const announceEl = a ? h('div', { class: 'announce', role: 'status' },
+    h('span', { class: 'ico-tile sm tone-amber' }, icon('bell')),
+    h('div', { class: 'txt' }, h('b', {}, 'Duyuru'), a.body),
+    h('button', {
+      class: 'btn btn-icon btn-sm btn-ghost', type: 'button', 'aria-label': 'Duyuruyu kapat', title: 'Kapat',
+      onclick: async (e) => {
+        e.currentTarget.closest('.announce').remove();
+        api(`/announcements/${a.id}/dismiss`, { method: 'POST' }).catch(() => {});
+      },
+    }, icon('x'))) : null;
+
   mount(root,
+    announceEl,
     hero,
     h('div', { class: 'stack' },
       missing,
