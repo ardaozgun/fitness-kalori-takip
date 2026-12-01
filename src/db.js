@@ -526,11 +526,20 @@ CREATE TABLE IF NOT EXISTS food_products (
   created_by INTEGER REFERENCES users(id) ON DELETE SET NULL,
   created_at TIMESTAMPTZ NOT NULL DEFAULT now()
 );
-${
-  // Supabase, public şemadaki tabloları kendi REST API'siyle dışarı açar. RLS açık ve hiç politika yokken
-  // bu API üzerinden erişim tamamen kapanır; uygulamanın kendi bağlantısı (tablo sahibi) etkilenmez.
-  PG_TABLES.map((t) => `ALTER TABLE ${t} ENABLE ROW LEVEL SECURITY;`).join('\n')
-}
+-- Supabase, public şemadaki tabloları kendi REST API'siyle dışarı açar. RLS açık ve hiç politika yokken
+-- bu API üzerinden erişim tamamen kapanır; uygulamanın kendi bağlantısı (tablo sahibi) etkilenmez.
+-- Yalnızca kapalı olan tablolarda açılır: ALTER TABLE tabloyu tamamen kilitler, her açılışta çalışırsa
+-- aynı anda açılan sunucu örnekleri birbirini kilitleyebilir (deadlock).
+DO $$
+DECLARE t text;
+BEGIN
+  FOREACH t IN ARRAY ARRAY[${PG_TABLES.map((t) => `'${t}'`).join(', ')}] LOOP
+    IF EXISTS (SELECT 1 FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
+               WHERE c.relname = t AND n.nspname = current_schema() AND NOT c.relrowsecurity) THEN
+      EXECUTE format('ALTER TABLE %I ENABLE ROW LEVEL SECURITY', t);
+    END IF;
+  END LOOP;
+END $$;
 `;
 
 const POSTGRES_URL_RE = /^postgres(ql)?:\/\//i;
@@ -673,6 +682,9 @@ function pgResult(res) {
   return { rows: res.rows, changes: res.rowCount ?? 0, lastInsertRowid: res.rows?.[0]?.id ?? null };
 }
 
+// 23505/42P07: aynı nesneyi iki örnek birden oluşturdu · 40P01: kilitlenme (deadlock) · 40001: serileştirme hatası
+const RETRYABLE_PG = new Set(['23505', '42P07', '40P01', '40001']);
+
 async function openPostgres(cfg) {
   const { default: pg } = await import('pg');
   // COUNT/SUM (int8) ve AVG (numeric) değerleri metin yerine sayı olarak gelsin
@@ -700,12 +712,15 @@ async function openPostgres(cfg) {
   pool.on('error', (err) => console.error('PostgreSQL bağlantı hatası:', err.message));
 
   try {
-    try {
-      await pool.query(PG_SCHEMA);
-    } catch (err) {
-      // aynı anda açılan iki sunucu örneği şemayı birlikte oluşturmaya çalışırsa bir kez daha dene
-      if (!['23505', '42P07'].includes(err.code)) throw err;
-      await pool.query(PG_SCHEMA);
+    // aynı anda açılan sunucu örnekleri şemayı birlikte oluşturmaya çalışırsa (çakışma/kilitlenme) tekrar dene
+    for (let attempt = 1; ; attempt++) {
+      try {
+        await pool.query(PG_SCHEMA);
+        break;
+      } catch (err) {
+        if (attempt >= 4 || !RETRYABLE_PG.has(err.code)) throw err;
+        await new Promise((r) => setTimeout(r, 150 * attempt + Math.random() * 200));
+      }
     }
   } catch (err) {
     await pool.end().catch(() => {});
@@ -822,7 +837,12 @@ async function openNodeSqlite(cfg) {
 async function ensureColumn(db, table, column, type) {
   try {
     if (db.kind === 'postgres') {
-      await db.run(`ALTER TABLE ${table} ADD COLUMN IF NOT EXISTS ${column} ${type}`);
+      // ALTER TABLE, sütun varken bile tabloyu kilitler; önce katalogdan bak
+      const exists = await db.get(
+        'SELECT 1 AS ok FROM information_schema.columns WHERE table_schema = current_schema() AND table_name = ? AND column_name = ?',
+        table, column,
+      );
+      if (!exists) await db.run(`ALTER TABLE ${table} ADD COLUMN IF NOT EXISTS ${column} ${type}`);
     } else {
       const cols = await db.all(`PRAGMA table_info(${table})`);
       if (!cols.some((c) => c.name === column)) await db.run(`ALTER TABLE ${table} ADD COLUMN ${column} ${type === 'BIGINT' ? 'INTEGER' : type}`);
