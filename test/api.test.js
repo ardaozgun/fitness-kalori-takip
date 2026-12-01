@@ -4,9 +4,11 @@ import { openDatabase, databaseConfig } from '../src/db.js';
 import { createApp } from '../src/create-app.js';
 import { createAI } from '../src/ai.js';
 import { FOODS } from '../src/foods-data.js';
-import { createOffClient, validBarcode, offToRow } from '../src/products.js';
+import { createOffClient, validBarcode, offToRow, datasetFood, datasetCandidates, datasetSize } from '../src/products.js';
 import { parseMealText } from '../src/parser.js';
 import { searchFoods } from '../src/fuzzy.js';
+import jpeg from 'jpeg-js';
+import { decodeBarcodeFromJpeg } from '../src/barcode-decode.js';
 
 const fakeClient = {
   calls: [],
@@ -24,7 +26,7 @@ const fakeClient = {
               { name_tr: 'Ev yapımı acılı ezme', estimated_grams: 60, portion_description: '2 yemek kaşığı', confidence: 0.6, kcal_per_100g: 2000, protein_per_100g: 2, carbs_per_100g: 8, fat_per_100g: 5, fiber_per_100g: 2 },
             ],
           }
-          : { items: [{ original_text: 'zzqq', name_tr: 'Kombucha', estimated_grams: 250, portion_description: '1 şişe', confidence: 0.7, kcal_per_100g: 15, protein_per_100g: 0, carbs_per_100g: 3.5, fat_per_100g: 0, fiber_per_100g: 0 }] };
+          : { items: [{ original_text: 'zzqq', name_tr: 'Hibiskus soğuk demleme', estimated_grams: 250, portion_description: '1 şişe', confidence: 0.7, kcal_per_100g: 15, protein_per_100g: 0, carbs_per_100g: 3.5, fat_per_100g: 0, fiber_per_100g: 0 }] };
         return { stop_reason: 'end_turn', content: [{ type: 'text', text: JSON.stringify(payload) }] };
       },
     },
@@ -229,7 +231,7 @@ test('metin ayrıştırma: yazım düzeltme ve yapay zeka yedeği', async () => 
   assert.equal(bread.grams, 50);
   assert.equal(bread.corrected, true);
   const ai = res.data.items.find((i) => i.source === 'ai_text');
-  assert.equal(ai.name, 'Kombucha');
+  assert.equal(ai.name, 'Hibiskus soğuk demleme');
   assert.equal(ai.estimated, true);
 });
 
@@ -1517,7 +1519,7 @@ test('Telegram: kilo, yemek (dönem başlatma ve öğün seçimi), menülerim ve
     assert.match(km.text, /🌙 Akşam — \d+ kcal\n• Yulaflı kahvaltı 1 porsiyon/);
     assert.doesNotMatch(km.text, /dönemin kapalı/);
     const navBtns = buttons(km);
-    assert.deepEqual(navBtns.map((b) => b.callback_data), ['k:2027-02-09']);
+    assert.deepEqual(navBtns.map((b) => b.callback_data), ['fa', 'k:2027-02-09']);
     await tap('k:2027-02-09');
     assert.match(lastEdit().text, /9 Şubat günü aldığın kalori\n\nBu gün için kayıt yok/);
     assert.deepEqual(buttons(lastEdit()).map((b) => b.callback_data), ['k:2027-02-08', 'k:2027-02-10']);
@@ -1792,12 +1794,14 @@ test('verilerimi sıfırla: tüm kayıtlar silinir, hesap/arkadaş/mesaj kalır,
 
 test('barkod: Open Food Facts ürünü, önbellek, bulunamayanı üye ekler (herkese açık), arama, kayıt, menü ve yönetici silme', async () => {
   const BROWNI = '8690526018195';
-  const COLA = '5449000000996';
+  const COLA = '5449000999993';
   const MISSING = '8691111111116';
   const NO_NUTRITION = '8692222222227';
   const DOWN = '4000000000006';
   const ETI_UNKNOWN = '8690526999999'; // Eti'nin barkod öneki, veritabanında yok
   const BURCAK = '8693333333338'; // adı var, değerleri yok → listedeki Eti Burçak'tan alınır
+  // test barkodları gömülü Türkiye ürün listesinde olmamalı (yoksa internete hiç sorulmaz)
+  for (const code of [BROWNI, COLA, MISSING, NO_NUTRITION, DOWN, ETI_UNKNOWN, BURCAK]) assert.equal(datasetFood(code), null, code);
   const calls = [];
   const json = (status, data) => new Response(JSON.stringify(data), { status, headers: { 'Content-Type': 'application/json' } });
   const fakeFetch = async (url, opts) => {
@@ -1930,9 +1934,22 @@ test('barkod: Open Food Facts ürünü, önbellek, bulunamayanı üye ekler (her
     assert.equal(menu.data.menu.totals.kcal, 349.8);
     assert.equal((await api('/menus')).data.menus[0].items[1].food_key, `b:${COLA}`);
 
+    // gömülü Türkiye ürün listesi: barkod internete sorulmadan bulunur, isimle de aranır
+    const builtin = datasetCandidates('ayran')[0];
+    const callsBefore = calls.length;
+    const fromDataset = (await api(`/foods/barcode/${builtin.barcode}`)).data.food;
+    assert.equal(fromDataset.name, builtin.name);
+    assert.equal(calls.length, callsBefore);
+    const ayran = (await api(`/foods/search?q=${encodeURIComponent(builtin.name)}`)).data.results;
+    assert.ok(ayran.some((f) => f.key === `b:${builtin.barcode}` && f.product), ayran.map((f) => f.name).join(','));
+    const ent = await api('/entries', { method: 'POST', body: { date: today, meal: 'lunch', items: [{ food_key: `b:${builtin.barcode}`, grams: 200 }] } });
+    assert.equal(ent.status, 201);
+    assert.equal(ent.data.entries.find((e) => e.meal === 'lunch').kcal, Math.round(builtin.per100.kcal * 2 * 10) / 10);
+
     // yönetici listesi ve silme
     assert.equal((await api('/admin/products')).status, 403);
     const list = (await admin('/admin/products')).data;
+    assert.equal(list.builtin, datasetSize());
     assert.equal(list.total, 6);
     assert.equal(list.by_users, 4);
     const banada = list.products.find((p) => p.barcode === MISSING);
@@ -1968,6 +1985,7 @@ test('barkod yardımcıları ve genişletilmiş besin listesi', () => {
     assert.ok(f.portions.every((p) => p.grams > 0), f.key);
   }
   assert.ok(FOODS.length >= 550);
+  assert.ok(datasetSize() >= 4000, String(datasetSize()));
 
   // markalı ve atıştırmalık ürünler aranabilir
   const top = (q) => searchFoods(q, FOODS, { limit: 1 })[0]?.food.key;
@@ -1983,4 +2001,156 @@ test('barkod yardımcıları ve genişletilmiş besin listesi', () => {
   assert.deepEqual([one('çeyrek ekmek kokoreç').food.key, one('çeyrek ekmek kokoreç').grams], ['kokorec', 150]);
   assert.deepEqual([one('2 paket lays').food.key, one('2 paket lays').grams], ['lays_klasik', 100]);
   assert.equal(one('yarım elma').grams, 85);
+});
+
+/** Test için EAN-13 barkodlu JPEG fotoğrafı üretir (barkod yoksa düz gri) */
+function barcodeJpeg(code) {
+  const W = 640;
+  const H = 480;
+  const data = Buffer.alloc(W * H * 4, 0);
+  for (let i = 0; i < W * H; i++) data.fill(code ? 236 : 128, i * 4, i * 4 + 3), (data[i * 4 + 3] = 255);
+  if (code) {
+    const L = ['0001101', '0011001', '0010011', '0111101', '0100011', '0110001', '0101111', '0111011', '0110111', '0001011'];
+    const G = L.map((p) => p.split('').reverse().map((b) => (b === '1' ? '0' : '1')).join(''));
+    const R = L.map((p) => p.split('').map((b) => (b === '1' ? '0' : '1')).join(''));
+    const PARITY = ['LLLLLL', 'LLGLGG', 'LLGGLG', 'LLGGGL', 'LGLLGG', 'LGGLLG', 'LGGGLL', 'LGLGLG', 'LGLGGL', 'LGGLGL'];
+    const d = code.split('').map(Number);
+    let bits = '101';
+    for (let i = 1; i <= 6; i++) bits += (PARITY[d[0]][i - 1] === 'L' ? L : G)[d[i]];
+    bits += '01010';
+    for (let i = 7; i <= 12; i++) bits += R[d[i]];
+    bits += '101';
+    const x0 = Math.floor((W - bits.length * 4) / 2);
+    for (let x = 0; x < bits.length * 4; x++) {
+      if (bits[Math.floor(x / 4)] !== '1') continue;
+      for (let y = 160; y < 320; y++) data.fill(15, ((y * W) + x0 + x) * 4, ((y * W) + x0 + x) * 4 + 3);
+    }
+  }
+  return jpeg.encode({ data, width: W, height: H }, 85).data;
+}
+
+test('fotoğraftaki barkod sunucuda okunur', () => {
+  assert.equal(decodeBarcodeFromJpeg(barcodeJpeg('3017620422003')), '3017620422003');
+  assert.equal(decodeBarcodeFromJpeg(barcodeJpeg(null)), null);
+  assert.equal(decodeBarcodeFromJpeg(Buffer.from('jpeg değil')), null);
+});
+
+test('Telegram: yemek ekle → isim yaz ya da barkod tara (numara, fotoğraf, bulunamayanı isimle eşleme)', async () => {
+  const sent = [];
+  let mid = 100;
+  const NUTELLA = '3017620422003';
+  const BROWNI = '8690526018195';
+  const UNKNOWN = '8690526999883';
+  const fakeTg = {
+    enabled: true,
+    async call(method, payload = {}) {
+      sent.push({ method, ...payload });
+      if (method === 'getMe') return { username: 'FitTestBot' };
+      if (method === 'sendMessage') return { message_id: ++mid };
+      return true;
+    },
+    async downloadFile(fileId) {
+      if (fileId === 'barkod-buyuk') return barcodeJpeg(NUTELLA);
+      return barcodeJpeg(null);
+    },
+  };
+  const json = (status, data) => new Response(JSON.stringify(data), { status, headers: { 'Content-Type': 'application/json' } });
+  const off = createOffClient({
+    fetchImpl: async (url) => {
+      const code = /\/product\/(\d+)\?/.exec(url)?.[1];
+      if (code === NUTELLA) return json(200, { status: 1, product: { product_name: 'Nutella', brands: 'Ferrero', quantity: '400 g', product_quantity: 400, nutriments: { 'energy-kcal_100g': 539, proteins_100g: 6.3, carbohydrates_100g: 57.5, fat_100g: 30.9 } } });
+      if (code === BROWNI) return json(200, { status: 1, product: { product_name: 'Browni Intense', brands: 'Eti', quantity: '45 g', product_quantity: 45, nutriments: { 'energy-kcal_100g': 462, proteins_100g: 5.6, carbohydrates_100g: 53, fat_100g: 25 } } });
+      return json(404, { status: 0 });
+    },
+  });
+  const { s, root } = await adminServer({ telegram: fakeTg, off, telegramConfig: { token: 't', webhookSecret: 'kanca-bc', timeZone: 'Europe/Istanbul' } });
+  const post = (body) => fetch(`${root()}/api/telegram/webhook`, {
+    method: 'POST', headers: { 'Content-Type': 'application/json', 'x-telegram-bot-api-secret-token': 'kanca-bc' }, body: JSON.stringify(body),
+  });
+  let msgId = 10;
+  const say = (text) => post({ message: { message_id: ++msgId, chat: { id: 777, type: 'private' }, from: { id: 777 }, text } });
+  const photo = (prefix, extra = {}) => post({
+    message: {
+      message_id: ++msgId, date: Math.floor(Date.now() / 1000), chat: { id: 777, type: 'private' }, from: { id: 777 },
+      photo: [{ file_id: `${prefix}-kucuk`, width: 320, height: 240, file_size: 9000 }, { file_id: `${prefix}-buyuk`, width: 640, height: 480, file_size: 40000 }], ...extra,
+    },
+  });
+  const tap = (data) => post({ callback_query: { id: 'cb', from: { id: 777 }, message: { message_id: 55, chat: { id: 777, type: 'private' } }, data } });
+  const lastSend = () => sent.filter((m) => m.method === 'sendMessage').at(-1);
+  const lastEdit = () => sent.filter((m) => m.method === 'editMessageText').at(-1);
+  const buttons = (m) => (m.reply_markup?.inline_keyboard || []).flat();
+  const date = new Intl.DateTimeFormat('en-CA', { timeZone: 'Europe/Istanbul', year: 'numeric', month: '2-digit', day: '2-digit' }).format(new Date());
+  try {
+    const api = client(root);
+    await reg(api, 'Barkodlu', 'tg-barkod@test.com');
+    const token = /start=([A-Za-z0-9_-]+)/.exec((await api('/telegram/link', { method: 'POST' })).data.url)[1];
+    await say(`/start ${token}`);
+    assert.equal((await api('/periods', { method: 'POST', body: { days: 14 } })).status, 201);
+
+    // kalori mesajında "yemek ekle" düğmesi → isim yaz ya da barkod tara
+    await say('🔥 Bugünkü kalorim');
+    assert.ok(buttons(lastSend()).some((b) => b.callback_data === 'fa'));
+    await tap('fa');
+    assert.match(lastSend().text, /İsim yaz/);
+    assert.match(lastSend().text, /barkod tara/);
+    assert.ok(lastSend().reply_markup.force_reply);
+
+    // barkod numarası → ürün kartı, miktar ve öğün düğmeleri
+    await say(BROWNI);
+    let card = lastSend();
+    assert.match(card.text, /📦 Eti Browni Intense/);
+    assert.match(card.text, /1 paket \(45 g\) → 208 kcal/);
+    const two = buttons(card).find((b) => /^fq:\d+:2$/.test(b.callback_data));
+    assert.ok(two);
+    await tap(two.callback_data);
+    assert.match(lastEdit().text, /2 paket \(90 g\) → 416 kcal/);
+    const pid = two.callback_data.split(':')[1];
+    await tap(`f:${pid}:snack`);
+    assert.match(lastEdit().text, /Diğer öğününe eklendi/);
+    let entries = (await api(`/entries?date=${date}`)).data.entries;
+    assert.deepEqual([entries[0].name, entries[0].grams, entries[0].meal, entries[0].kcal], ['Eti Browni Intense', 90, 'snack', 415.8]);
+
+    // barkodun fotoğrafı → okunur; büyük kavanozda varsayılan 100 g
+    await photo('barkod');
+    card = lastSend();
+    assert.match(card.text, /📦 Ferrero Nutella/);
+    assert.match(card.text, /1 porsiyon \(100 g\) → 539 kcal/);
+    await tap(`f:${buttons(card).find((b) => b.callback_data.startsWith('f:')).callback_data.split(':')[1]}:breakfast`);
+    entries = (await api(`/entries?date=${date}`)).data.entries;
+    assert.ok(entries.some((e) => e.name === 'Ferrero Nutella' && e.grams === 100 && e.meal === 'breakfast'));
+
+    // barkodsuz fotoğraf: yemek sorusu açıkken "bulamadım", değilse form fotoğrafı akışı
+    await say('🍽️ Yemek ekle');
+    await photo('manzara');
+    assert.match(lastSend().text, /barkod bulamadım/);
+    await say('/kalori'); // soruyla ilgisiz bir mesaj
+    await photo('form', { caption: 'barkodsuz' });
+    assert.match(lastSend().text, /barkod bulamadım/); // açıklamada "barkod" geçiyor
+    await photo('form2');
+    // yemek sorusu hâlâ açık: barkod beklenir, form fotoğrafı için poz yazması önerilir
+    assert.match(lastSend().text, /barkod bulamadım[\s\S]*"ön", "yan" ya da "arka"/);
+    await photo('form3', { caption: 'yan' });
+    assert.match(lastSend().text, /Form fotoğrafın kaydedildi: .* · Yan/);
+    assert.equal((await api('/progress-photos')).data.photos.length, 1);
+
+    // tanınmayan barkod: firma önekinden öneriler + "adını yaz" sorusu; isimle bulup eşleme
+    await say(UNKNOWN);
+    const msgs = sent.filter((m) => m.method === 'sendMessage').slice(-2);
+    assert.match(msgs[0].text, /Bunlardan biri mi/);
+    assert.ok(buttons(msgs[0]).some((b) => /Eti /.test(b.text)));
+    assert.match(msgs[1].text, /adını yaz/);
+    await say('popkek');
+    const choose = lastSend();
+    assert.match(choose.text, /hangisi/);
+    const popkek = buttons(choose).find((b) => /Eti Popkek/.test(b.text));
+    await tap(popkek.callback_data);
+    assert.match(lastEdit().text, /📦 Eti Popkek/);
+    assert.match(lastEdit().text, /artık “Eti Popkek” olarak kayıtlı/);
+    assert.equal((await api(`/foods/barcode/${UNKNOWN}`)).data.food.name, 'Eti Popkek');
+    // aynı seçime tekrar basılırsa süresi dolmuştur
+    await tap(popkek.callback_data);
+    assert.match(lastEdit().text, /süresi dolmuş/);
+  } finally {
+    s.close();
+  }
 });

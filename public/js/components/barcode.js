@@ -52,13 +52,13 @@ async function zxingDecoder() {
   const hints = new Map();
   hints.set(ZX.DecodeHintType.POSSIBLE_FORMATS, [ZX.BarcodeFormat.EAN_13, ZX.BarcodeFormat.EAN_8, ZX.BarcodeFormat.UPC_A]);
   hints.set(ZX.DecodeHintType.TRY_HARDER, true);
-  const reader = new ZX.MultiFormatReader();
-  reader.setHints(hints);
+  // yalnızca çizgili (1B) barkod okuyucusu; MultiFormatReader her boş karede konsola uyarı yazıyor
+  const reader = new ZX.MultiFormatOneDReader(hints);
   return (canvas) => {
     for (const Binarizer of [ZX.HybridBinarizer, ZX.GlobalHistogramBinarizer]) {
       try {
         const bitmap = new ZX.BinaryBitmap(new Binarizer(new ZX.HTMLCanvasElementLuminanceSource(canvas)));
-        const text = reader.decodeWithState(bitmap).getText();
+        const text = reader.decode(bitmap, hints).getText();
         if (/^\d{8,14}$/.test(text)) return text;
       } catch { /* bu karede barkod yok */ } finally {
         reader.reset();

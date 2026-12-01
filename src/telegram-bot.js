@@ -4,10 +4,12 @@
  *  - Her gece (Vercel Cron, 23:59 Türkiye saati) "Bugün kaç adım attın?" sorusu.
  *    Cevap ne zaman yazılırsa yazılsın, sorunun sorulduğu güne kaydedilir.
  *  - 📋 Bugünkü programım: günün antrenmanı + programdaki günlerin düğmeleri (dokununca bugüne kaydedilir)
- *  - ⚖️ Kilo, 🍽️ Yemek ekle, ⭐ Menülerim, 👣 Adım
+ *  - ⚖️ Kilo, 🍽️ Yemek ekle (isim yaz ya da barkod tara: numara ya da barkod fotoğrafı), ⭐ Menülerim, 👣 Adım
  */
 import crypto from 'node:crypto';
 import { addDays } from './analytics.js';
+import { decodeBarcodeFromJpeg } from './barcode-decode.js';
+import { cleanBarcode, validBarcode } from './products.js';
 
 const sha256 = (v) => crypto.createHash('sha256').update(v).digest('hex');
 /** Sabit zamanlı metin karşılaştırması (gizli anahtarlar için; uzunluk farkını da sızdırmaz) */
@@ -37,6 +39,7 @@ const BTN_CALORIES = '🔥 Bugünkü kalorim';
 const BTN_PHOTO = '📸 Form fotoğrafı';
 const POSE_LABEL = { front: 'Ön', side: 'Yan', back: 'Arka', other: 'Diğer' };
 const PHOTO_MAX_BYTES = 1_500_000;
+const BARCODE_PHOTO_MAX_BYTES = 5_000_000;
 const THUMB_MAX_BYTES = 110_000;
 const OLD_BTN_STEPS = '👣 Adım gir';
 const KEYBOARD = {
@@ -48,7 +51,7 @@ const KEYBOARD = {
 export const BOT_COMMANDS = [
   { command: 'program', description: 'Bugünkü antrenmanım — dokun, kaydedeyim' },
   { command: 'kalori', description: 'Bugün aldığım kalori ve öğünlerim' },
-  { command: 'yemek', description: 'Yemek ekle (ör. /yemek 50 gr yulaf, 1 muz)' },
+  { command: 'yemek', description: 'Yemek ekle: isim yaz ya da barkod tara' },
   { command: 'menuler', description: 'Kayıtlı menülerimden ekle' },
   { command: 'kilo', description: 'Bugünkü kilomu yaz (ör. /kilo 82,4)' },
   { command: 'adim', description: 'Bugünkü adımımı yaz (ör. /adim 8500)' },
@@ -63,7 +66,7 @@ const HELP = [
   '',
   `${BTN_PROGRAM} (/program) — bugünkü antrenmanın. Programındaki günler (ör. İtiş, Çekiş, Bacak) düğme olarak gelir; yaptığına dokun, bugüne kaydedeyim.`,
   `${BTN_CALORIES} (/kalori) — bugün aldığın kalori, kalan, makrolar ve öğün öğün yediklerin.`,
-  `${BTN_FOOD} (/yemek) — "50 gr yulaf, 1 muz" yaz, öğünü seç.`,
+  `${BTN_FOOD} (/yemek) — "50 gr yulaf, 1 muz" yaz ya da paketli ürünün barkodunu tara: barkodun fotoğrafını gönder veya altındaki numarayı yaz. Öğünü seç, ekleyeyim.`,
   `${BTN_MENUS} (/menuler) — kayıtlı menülerinden tek dokunuşla ekle.`,
   `${BTN_WEIGHT} (/kilo 82,4) — bugünkü kilon.`,
   `${BTN_STEPS} (/adim 8500) — bugünkü adımın.`,
@@ -156,15 +159,15 @@ export function registerTelegramRoutes(app, h) {
 
   /* ── Sorular (adım / kilo / yemek) ─────────────────────────────── */
   /** Soruyu kaydeder; aynı gün aynı soru varsa (force ile) yeniden açar. Prompt id ya da null döner. */
-  async function openPrompt(userId, kind, date, { force = false, expiresAt = null } = {}) {
+  async function openPrompt(userId, kind, date, { force = false, expiresAt = null, ref = null } = {}) {
     const claimed = await db().get(
-      'INSERT INTO telegram_prompts (user_id, kind, date, expires_at) VALUES (?, ?, ?, ?) ON CONFLICT (user_id, kind, date) DO NOTHING RETURNING id',
-      userId, kind, date, expiresAt,
+      'INSERT INTO telegram_prompts (user_id, kind, date, expires_at, ref) VALUES (?, ?, ?, ?, ?) ON CONFLICT (user_id, kind, date) DO NOTHING RETURNING id',
+      userId, kind, date, expiresAt, ref,
     );
     if (claimed?.id) return claimed.id;
     if (!force) return null;
     const row = await db().get('SELECT id FROM telegram_prompts WHERE user_id = ? AND kind = ? AND date = ?', userId, kind, date);
-    await db().run('UPDATE telegram_prompts SET answered_at = NULL, expires_at = ?, message_id = NULL WHERE id = ?', expiresAt, row.id);
+    await db().run('UPDATE telegram_prompts SET answered_at = NULL, expires_at = ?, message_id = NULL, ref = ? WHERE id = ?', expiresAt, ref, row.id);
     return row.id;
   }
   async function sendPrompt(user, promptId, text, placeholder) {
@@ -198,17 +201,22 @@ export function registerTelegramRoutes(app, h) {
   }
   async function askFood(user) {
     const promptId = await openPrompt(user.id, 'food', todayTz(), { force: true, expiresAt: clock() + ASK_TTL_MS });
-    return sendPrompt(user, promptId, '🍽️ Ne yedin? Miktarlarıyla yaz.\nÖrn. 2 yumurta, 2 dilim ekmek, 1 bardak çay', 'ör. 50 gr yulaf, 1 muz');
+    return sendPrompt(user, promptId, [
+      '🍽️ Ne yedin?',
+      '',
+      '✍️ İsim yaz: miktarlarıyla, ör. "2 yumurta, 2 dilim ekmek, 1 bardak çay"',
+      '📦 ya da barkod tara: paketin arkasındaki barkodun fotoğrafını gönder (📎 → Kamera) ya da altındaki numarayı yaz.',
+    ].join('\n'), 'ör. 2 yumurta ya da barkod numarası');
   }
 
   /** Cevabın hangi soruya ait olduğunu bulur: yanıtlanan mesaj → bekleyen en son soru → yok */
   async function pendingPrompt(userId, replyToId) {
     if (replyToId) {
-      const p = await db().get('SELECT id, kind, date FROM telegram_prompts WHERE user_id = ? AND message_id = ?', userId, replyToId);
+      const p = await db().get('SELECT id, kind, date, ref FROM telegram_prompts WHERE user_id = ? AND message_id = ?', userId, replyToId);
       if (p) return p;
     }
     return db().get(
-      `SELECT id, kind, date FROM telegram_prompts
+      `SELECT id, kind, date, ref FROM telegram_prompts
        WHERE user_id = ? AND answered_at IS NULL AND ((kind = 'steps' AND date >= ?) OR (kind <> 'steps' AND expires_at >= ?))
        ORDER BY id DESC LIMIT 1`,
       userId, addDays(todayTz(), -7), clock(),
@@ -261,7 +269,7 @@ export function registerTelegramRoutes(app, h) {
 
   /** Yazılan yemeği çözer, önizleme ve öğün düğmeleri gönderir. Eşleşme yoksa false döner. */
   async function foodPreview(user, chatId, text) {
-    const foods = await h.foodsFor(user.id);
+    const foods = await h.foodsFor(user.id, String(text).slice(0, 500));
     const parsed = h.parseMealText(String(text).slice(0, 500), foods);
     const ok = parsed.items.filter((it) => it.food && it.score >= 0.62);
     if (!ok.length) return false;
@@ -281,6 +289,97 @@ export function registerTelegramRoutes(app, h) {
       '\nHangi öğüne ekleyeyim?',
     ].filter((x) => x !== '').join('\n'), { reply_markup: mealButtons(`f:${pid}`, parsed.meal || mealForNow()) });
     return true;
+  }
+
+  /* ── Barkod ─────────────────────────────────────────────────────── */
+  /** Barkodlu ürünün miktar birimi: küçük paket/kutu = 1 adet; büyük paket = 100 g (içecekte 200 ml) */
+  function barcodeUnit(food) {
+    const first = food.portions?.[0];
+    if (first && !((first.unit === 'paket' && first.grams > 120) || (first.unit === 'kutu' && first.grams > 500))) {
+      return { unit: first.unit, grams: first.grams };
+    }
+    return first?.unit === 'kutu' ? { unit: 'ml', grams: 200 } : { unit: 'g', grams: 100 };
+  }
+  const MULTS = { h: 0.5, 1: 1, 2: 2, 3: 3 };
+  const multText = (m) => (m === 0.5 ? 'yarım' : String(m));
+  /** Ürün kartı: miktar (½ / 1 / 2 / 3) ve öğün düğmeleri */
+  function productCard(pid, p) {
+    const grams = Math.round(p.unit.grams * p.mult * 10) / 10;
+    const k = grams / 100;
+    const amount = ['g', 'ml'].includes(p.unit.unit) ? `${n0(grams)} ${p.unit.unit}` : `${multText(p.mult)} ${p.unit.unit} (${n0(grams)} g)`;
+    const text = [
+      `📦 ${p.name}`,
+      `${amount} → ${n0(p.per100.kcal * k)} kcal`,
+      `Protein ${n1(p.per100.protein * k)} g · Karb. ${n1(p.per100.carbs * k)} g · Yağ ${n1(p.per100.fat * k)} g`,
+      `(100 g: ${n0(p.per100.kcal)} kcal)`,
+      p.note ? `\n${p.note}` : '',
+      '\nMiktarı seç, sonra öğüne dokun 👇',
+    ].filter((x) => x !== '').join('\n');
+    const amountRow = Object.entries(MULTS).map(([code, m]) => ({
+      text: `${m === p.mult ? '✓ ' : ''}${['g', 'ml'].includes(p.unit.unit) ? `${n0(p.unit.grams * m)} ${p.unit.unit}` : m === 0.5 ? '½' : `${m} ${p.unit.unit}`}`,
+      callback_data: `fq:${pid}:${code}`,
+    }));
+    return { text, markup: inline([amountRow, ...mealButtons(`f:${pid}`, mealForNow()).inline_keyboard]) };
+  }
+  const itemFor = (p) => {
+    const grams = Math.round(p.unit.grams * p.mult * 10) / 10;
+    return { food_key: p.food_key, grams, portion_label: ['g', 'ml'].includes(p.unit.unit) ? `${n0(grams)} g` : `${multText(p.mult).replace('yarım', '0,5')} ${p.unit.unit}` };
+  };
+  /** Barkodlu ürünü öğün seçimi için hazırlar (yeni mesaj ya da mevcut mesajı düzenleyerek) */
+  async function productPreview(user, chatId, food, { note = null, messageId = null } = {}) {
+    const p = {
+      type: 'food', date: todayTz(), food_key: food.key, name: food.name, per100: food.per100,
+      unit: barcodeUnit(food), mult: 1, note,
+    };
+    p.items = [itemFor(p)];
+    const pid = await savePending(user.id, p);
+    const card = productCard(pid, p);
+    if (messageId) return edit(chatId, messageId, card.text, card.markup);
+    return send(chatId, card.text, { reply_markup: card.markup });
+  }
+
+  /** Okutulan / yazılan barkod: ürün bulunursa kartını, bulunamazsa "adını yaz" sorusunu gönderir */
+  async function barcodeFlow(user, chatId, code) {
+    if (!(await activePeriod(user, chatId))) return;
+    const res = await h.lookupBarcode(code);
+    if (res.food) {
+      const note = res.estimated ? `ℹ️ Değerleri veritabanında yoktu; listedeki “${res.based_on}” değerleri kullanıldı.` : null;
+      await productPreview(user, chatId, res.food, { note });
+      return;
+    }
+    const why = {
+      no_nutrition: `${res.name ? `“${res.name}”` : 'Ürün'} bulundu ama kalori bilgisi yok.`,
+      unavailable: 'Ürün veritabanına şu an ulaşılamadı.',
+    }[res.reason] || 'Bu barkodu tanımıyorum.';
+    if (res.suggestions?.length) {
+      const pid = await savePending(user.id, { type: 'bclink', code, name: res.name || null, keys: res.suggestions.map((f) => f.key) });
+      await send(chatId, `📦 ${code}\n${why} Bunlardan biri mi?`, { reply_markup: linkButtons(pid, res.suggestions) });
+    }
+    const promptId = await openPrompt(user.id, 'barcode', todayTz(), { force: true, expiresAt: clock() + ASK_TTL_MS, ref: JSON.stringify({ code, name: res.name || null }) });
+    await sendPrompt(user, promptId, res.suggestions?.length
+      ? 'Listede yoksa ürünün adını yaz (ör. eti browni, ülker gofret); kalorisini ben bulurum.'
+      : `📦 ${code}\n${why}\nÜrünün adını yaz (ör. eti browni, ülker gofret); listeden seçince kalorisini ben bulurum ve bu barkodu herkes için kaydederim.`, 'ör. eti browni');
+  }
+  const linkButtons = (pid, foods) => inline([
+    ...foods.slice(0, 8).map((f, i) => [{ text: cut(`${f.name} · ${n0(f.per100.kcal)} kcal/100 g`, 60), callback_data: `bl:${pid}:${i}` }]),
+    [{ text: 'İptal', callback_data: 'x' }],
+  ]);
+  /** Yazılan metin barkod numarası mı? */
+  const barcodeIn = (text) => {
+    const code = cleanBarcode(String(text || '').replace(/^\/(yemek|barkod)\b/i, '').trim());
+    return /^\d{8}$|^\d{13,14}$/.test(code) && validBarcode(code) ? code : null;
+  };
+  /** Fotoğraftaki barkodu okur (indirilemezse ya da yoksa null) */
+  async function barcodeInPhoto(msg) {
+    const sizes = [...(msg.photo || [])].sort((a, b) => (b.width || 0) - (a.width || 0));
+    const photo = sizes.find((x) => !x.file_size || x.file_size <= BARCODE_PHOTO_MAX_BYTES);
+    if (!photo) return null;
+    try {
+      return decodeBarcodeFromJpeg(await telegram.downloadFile(photo.file_id));
+    } catch (err) {
+      console.error('Barkod fotoğrafı okunamadı:', err.message);
+      return null;
+    }
   }
 
   async function dayLine(userId, date) {
@@ -324,7 +423,8 @@ export function registerTelegramRoutes(app, h) {
     if (date === today && !periods.active) lines.push('', '🔒 Kalori dönemin kapalı; yemek eklemek için /yemek ile dönem başlatabilirsin.');
     const nav = [{ text: '◀ Önceki gün', callback_data: `k:${addDays(date, -1)}` }];
     if (date < today) nav.push({ text: date === addDays(today, -1) ? 'Bugün ▶' : 'Sonraki gün ▶', callback_data: `k:${addDays(date, 1)}` });
-    return { text: lines.join('\n'), markup: inline([nav]) };
+    const rows = date === today ? [[{ text: '➕ Yemek ekle (isim yaz / barkod tara)', callback_data: 'fa' }], nav] : [nav];
+    return { text: lines.join('\n'), markup: inline(rows) };
   }
 
   /* ── Form fotoğrafı ─────────────────────────────────────────────── */
@@ -345,6 +445,20 @@ export function registerTelegramRoutes(app, h) {
   async function handlePhoto(user, chatId, msg) {
     if (!msg.photo?.length) {
       await send(chatId, '📎 Fotoğrafı "dosya" olarak değil, normal fotoğraf olarak gönder (ataş → Galeri / Kamera).');
+      return;
+    }
+    // önce barkod var mı bak: varsa yemek ekleme, yoksa form fotoğrafı
+    const prompt = await pendingPrompt(user.id, msg.reply_to_message?.message_id);
+    // açıklamada poz yazıyorsa ("yan", "arka") form fotoğrafıdır
+    const wantsBarcode = ((prompt?.kind === 'food' || prompt?.kind === 'barcode') && !poseFromCaption(msg.caption)) || /barkod/i.test(String(msg.caption || ''));
+    const code = await barcodeInPhoto(msg);
+    if (code) {
+      if (prompt?.kind === 'food') await markAnswered(prompt.id);
+      await barcodeFlow(user, chatId, code);
+      return;
+    }
+    if (wantsBarcode) {
+      await send(chatId, '📦 Fotoğrafta barkod bulamadım.\nBarkoda yakından, net ve düz çek (ışık yansımasın, barkod ekranı doldursun) ya da altındaki numarayı yaz.\nForm fotoğrafı gönderiyorsan açıklamasına "ön", "yan" ya da "arka" yaz.');
       return;
     }
     // Telegram aynı fotoğrafın birkaç boyutunu gönderir: büyüğü kayıt, ~320 px olanı önizleme için
@@ -553,6 +667,7 @@ export function registerTelegramRoutes(app, h) {
       if (!(await activePeriod(user, chatId))) return undefined;
       const body = foodCmd?.[1]?.trim();
       if (!body) return askFood(user);
+      if (barcodeIn(body)) return barcodeFlow(user, chatId, barcodeIn(body));
       if (!(await foodPreview(user, chatId, body))) return send(chatId, 'Bunu yiyecek listesinde bulamadım 🤔 Daha açık yaz, ör. "2 yumurta, 1 dilim ekmek".');
       return undefined;
     }
@@ -564,6 +679,14 @@ export function registerTelegramRoutes(app, h) {
       return send(chatId, '⭐ Hangi menüyü ekleyeyim?', {
         reply_markup: inline(menus.slice(0, 20).map((m) => [{ text: cut(`${m.name} · ${n0(m.totals.kcal)} kcal`, 60), callback_data: `m:${m.id}` }])),
       });
+    }
+
+    // barkod numarası
+    const code = barcodeIn(text);
+    if (code) {
+      const open = await pendingPrompt(user.id, msg.reply_to_message?.message_id);
+      if (open?.kind === 'food') await markAnswered(open.id);
+      return barcodeFlow(user, chatId, code);
     }
 
     // bekleyen soruya cevap (yanıtlanan mesaj ya da en son soru)
@@ -583,6 +706,18 @@ export function registerTelegramRoutes(app, h) {
         const reply = await saveWeight(user.id, prompt.date, kg);
         await markAnswered(prompt.id);
         return send(chatId, reply);
+      }
+    }
+    if (prompt?.kind === 'barcode') {
+      let ref = {};
+      try {
+        ref = JSON.parse(prompt.ref || '{}');
+      } catch { /* bozuk kayıt */ }
+      if (ref.code) {
+        const found = await h.searchLinkable(text, 8);
+        if (!found.length) return send(chatId, 'Bu isimde ürün bulamadım 🤔 Başka türlü yaz (ör. sadece markası ya da türü: "gofret", "cips", "kola").');
+        const pid = await savePending(user.id, { type: 'bclink', code: ref.code, name: ref.name || null, keys: found.map((f) => f.key) });
+        return send(chatId, `📦 ${ref.code} hangisi?`, { reply_markup: linkButtons(pid, found) });
       }
     }
     if (prompt?.kind === 'food') {
@@ -633,7 +768,41 @@ export function registerTelegramRoutes(app, h) {
         await edit(chatId, messageId, await savePhoto(user, p, m[2]));
         return;
       }
-      if (data === 'x') {
+      if (data === 'fa') {
+        await answer();
+        if (await activePeriod(user, chatId)) await askFood(user);
+      } else if ((m = /^fq:(\d+):(h|1|2|3)$/.exec(data))) {
+        const p = await loadPending(user.id, m[1]);
+        if (!p?.unit) {
+          await answer('Bu seçimin süresi dolmuş.');
+          return;
+        }
+        p.mult = MULTS[m[2]];
+        p.items = [itemFor(p)];
+        await db().run('UPDATE telegram_pending SET payload = ? WHERE id = ? AND user_id = ?', JSON.stringify(p), Number(m[1]), user.id);
+        await answer();
+        const card = productCard(Number(m[1]), p);
+        await edit(chatId, messageId, card.text, card.markup).catch(() => {}); // aynı miktara tekrar basılırsa Telegram "değişmedi" der
+      } else if ((m = /^bl:(\d+):(\d+)$/.exec(data))) {
+        const p = await loadPending(user.id, m[1]);
+        const key = p?.type === 'bclink' ? p.keys?.[Number(m[2])] : null;
+        if (!key) {
+          await answer('Bu seçimin süresi dolmuş.');
+          await edit(chatId, messageId, 'Bu seçimin süresi dolmuş; barkodu tekrar gönder.');
+          return;
+        }
+        let food;
+        try {
+          food = (await h.linkBarcode(user.id, p.code, key, p.name)).food;
+        } catch (err) {
+          if (err.status !== 409) throw err;
+          food = (await h.lookupBarcode(p.code)).food; // bu arada başka biri eşledi
+        }
+        await db().run('DELETE FROM telegram_pending WHERE id = ?', Number(m[1]));
+        await db().run("UPDATE telegram_prompts SET answered_at = CURRENT_TIMESTAMP WHERE user_id = ? AND kind = 'barcode' AND answered_at IS NULL", user.id);
+        await answer('Kaydedildi ✓');
+        await productPreview(user, chatId, food, { note: `✅ Bu barkod artık “${food.name}” olarak kayıtlı; bir dahaki okutmada direkt gelir.`, messageId });
+      } else if (data === 'x') {
         await answer();
         await edit(chatId, messageId, 'İptal edildi.');
       } else if ((m = /^wp:(\d+)$/.exec(data))) {

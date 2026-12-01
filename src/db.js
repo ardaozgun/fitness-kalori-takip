@@ -852,6 +852,7 @@ export async function migrate(db) {
   await ensureColumn(db, 'users', 'telegram_linked_at', 'TEXT');
   await ensureColumn(db, 'users', 'telegram_steps_reminder', 'INTEGER NOT NULL DEFAULT 1');
   await ensureColumn(db, 'telegram_prompts', 'expires_at', 'BIGINT');
+  await ensureColumn(db, 'telegram_prompts', 'ref', 'TEXT'); // ör. isim sorulan barkod
   // yönetici kısıtlamaları ve notu
   await ensureColumn(db, 'users', 'chat_muted', 'INTEGER NOT NULL DEFAULT 0');
   await ensureColumn(db, 'users', 'friend_requests_blocked', 'INTEGER NOT NULL DEFAULT 0');

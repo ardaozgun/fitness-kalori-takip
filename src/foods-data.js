@@ -9,6 +9,7 @@
  */
 import { f } from './food-def.js';
 import { MORE_FOODS, EXTRA_ALIASES } from './foods-more.js';
+import { EXTRA_FOODS } from './foods-extra.js';
 
 const BASE_FOODS = [
   // ── Ekmek, hamur işi, tahıllar ──────────────────────────────────────────
@@ -287,8 +288,8 @@ for (const food of BASE_FOODS) {
   if (extra) food.aliases = [...food.aliases, ...extra];
 }
 
-/** Temel liste + atıştırmalıklar, markalı ürünler, sokak lezzetleri (foods-more.js) */
-export const FOODS = [...BASE_FOODS, ...MORE_FOODS];
+/** Temel liste + atıştırmalıklar, markalı ürünler, sokak lezzetleri (foods-more.js) + 3. parti temel besinler (foods-extra.js) */
+export const FOODS = [...BASE_FOODS, ...MORE_FOODS, ...EXTRA_FOODS];
 
 /** Birim adları → genel gram karşılıkları (besine özel porsiyon yoksa kullanılır). */
 export const GENERIC_UNIT_GRAMS = {

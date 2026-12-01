@@ -68,14 +68,19 @@ Antrenman, kalori, makro, kilo ve vücut yağ oranı takip uygulaması. Arkadaş
 - **Kalori sayfası:** gün **Sabah**, **Öğlen**, **Akşam** ve **Diğer** (atıştırmalıklar) bölümlerine ayrılır. Her bölümün kendi **+ Ekle** düğmesi vardır. Üstteki tarih seçici ve son 14 günün şeridiyle (her günün toplam kalorisiyle birlikte) eski günlerde ne yediğini görebilir, geçmiş bir güne de kayıt ekleyebilirsin. Ekleme dört yoldan yapılır:
   - 📷 **Fotoğraf:** tabağın fotoğrafını çek veya galeriden seç. Yapay zeka (Claude) yiyecekleri tanır ve her birinin gramını tahmin eder. Sonra gram ya da porsiyonu (dilim, adet, kase…) elle düzeltebilirsin. Fotoğrafın küçük bir önizlemesi günlüğe kaydedilir.
   - ✍️ **Yazarak:** "kahvaltıda 2 dilim rkmek, 1 yumrta ve 1 bardak çay" gibi serbest metin yazabilirsin. Uygulama yazım hatalarını düzeltir (*rkmek → Ekmek*), miktarı ve birimi anlar (*2 dilim = 50 g*) ve öğünü cümleden çıkarır. Yerel arama bir yiyeceği bulamazsa, API anahtarı tanımlıysa yapay zekaya sorulur.
-  - 🔍 **Ara:** 570'ten fazla besin içinden arayıp seçebilirsin: ev yemekleri, sokak lezzetleri (döner, kumru, kokoreç, ıslak burger…), fast food (Big Mac, Whopper, pizza…), cipsler (Lay's, Ruffles, Doritos, Pringles…), çikolata ve gofretler (Ülker Çikolatalı Gofret, Albeni, Dido, Eti Karam, Snickers…), bisküvi ve kekler (Eti Browni, Popkek, Burçak, Biskrem, Halley…), içecekler, kahveler, dondurmalar, tatlılar. Sık yediklerin kısayol olarak görünür. Listede olmayan yiyecekler için kendi **özel besinini** oluşturabilirsin.
+  - 🔍 **Ara:** yaklaşık **13.600 yiyecek** içinden arayıp seçebilirsin. Bunların ~12.900'ü Türkiye'de satılan paketli ürünler (Eti, Ülker, Torku, Pınar, Sütaş, Tat, Tukaş, Knorr, Dardanel, Filiz, Uno, Çaykur…; etiketteki gerçek değerlerle, Open Food Facts'ten). Geri kalan ~780 tanesi elle derlenen temel besinler: ev yemekleri, sokak lezzetleri (döner, kumru, kokoreç, ıslak burger…), fast food (Big Mac, Whopper, pizza…), cipsler (Lay's, Ruffles, Doritos, Pringles…), çikolata ve gofretler (Ülker Çikolatalı Gofret, Albeni, Dido, Eti Karam, Snickers…), bisküvi ve kekler (Eti Browni, Popkek, Burçak, Biskrem, Halley…), içecekler, kahveler, dondurmalar, tatlılar. Sık yediklerin kısayol olarak görünür. Listede olmayan yiyecekler için kendi **özel besinini** oluşturabilirsin.
   - 📦 **Barkod:** paketli ürünün arkasındaki çizgili barkodu telefon kamerasıyla okut (ya da fotoğrafını çek veya numarasını yaz). Kalori ve besin değerleri kendiliğinden gelir:
-    - Ürün önce sitenin kendi ürün listesinde, yoksa [Open Food Facts](https://world.openfoodfacts.org)'te (ücretsiz, açık veri) aranır ve kaydedilir.
+    - Ürün önce siteye gömülü ~12.900 Türkiye ürünü ve üyelerin okuttuğu ürünler arasında, yoksa canlı olarak [Open Food Facts](https://world.openfoodfacts.org)'te (ücretsiz, açık veri) aranır ve kaydedilir.
     - Ürünün adı biliniyor ama kalori bilgisi yoksa, listedeki en benzer ürünün değerleri kullanılır.
     - Hiç bulunamazsa uygulama sadece **"Bu hangi ürün?"** diye sorar. Listeden seçersin; değer girmen gerekmez. Barkodun firma önekinden (Ülker, Eti) o markanın ürünleri öne çıkar.
     - Bu eşleşme **herkes için** kaydedilir; o barkodu bir sonraki okutan direkt bulur. İstersen değerleri paketin etiketinden kendin de girebilirsin.
     - Yönetici, hatalı eşlenen ürünü Yönetim sayfasındaki **Barkodlu ürünler** kartından silebilir.
     - Kamera Android'de tarayıcının yerleşik okuyucusuyla, iPhone'da ve bilgisayarda ZXing kütüphanesiyle çalışır. ZXing yalnızca barkod ekranı açılınca yüklenir.
+- **Telegram'dan barkod:** 🍽️ Yemek ekle'ye (ya da 🔥 Bugünkü kalorim'deki ➕ düğmesine) basınca bot "isim yaz ya da barkod tara" der.
+  - Barkodun **fotoğrafını** gönderirsen sunucu barkodu fotoğraftan okur.
+  - Altındaki **numarayı** yazarsan da olur.
+  - Ürün kartında ½ / 1 / 2 / 3 adet seçip öğüne dokunursun.
+  - Tanınmayan barkodda bot ürünün adını sorar; listeden seçince barkod herkes için kaydedilir.
 - **Menülerim:** sık yediğin yemekleri malzemeleri ve miktarlarıyla bir kez kaydet (ör. "Yulaflı kahvaltı" → 50 gr yulaf, 200 ml süt, 1 adet muz). Kalori sayfasında bir bölüme eklerken **⭐ Menülerim** sekmesinden tek dokunuşla eklersin.
   - Porsiyonu değiştirebilirsin (ör. 1,5 porsiyon).
   - 🧩 düğmesiyle menüyü malzemelerine ayırıp o günkü miktarları tek tek düzeltebilirsin.
@@ -239,7 +244,11 @@ src/
   db.js                → veritabanı katmanı (yerelde SQLite, Vercel'de Supabase/PostgreSQL veya Turso) ve şema
   foods-data.js        → Türk mutfağı ağırlıklı besin veritabanı (100 g değerleri + porsiyonlar)
   foods-more.js        → atıştırmalıklar, markalı ürünler, fast food, sokak lezzetleri, tatlılar
-  products.js          → barkodlu ürünler: Open Food Facts sorgusu, ortak ürün listesi, "bu hangi ürün" eşleme
+  foods-extra.js       → temel besinler 3. parti (tahıl, peynir, et, balık, sebze, baklagil, çorba, tatlı, sos, içecek)
+  products.js          → barkodlu ürünler: gömülü Türkiye listesi + kelime dizini, Open Food Facts sorgusu, ortak ürün listesi, "bu hangi ürün" eşleme
+  barcode-decode.js    → Telegram'a gönderilen fotoğraftaki barkodu sunucuda okuma (ZXing + jpeg-js)
+  data/tr-products.js  → Open Food Facts'ten süzülmüş ~12.900 Türkiye ürünü (ODbL, bkz. src/data/README.md)
+scripts/               → Türkiye ürün listesini yeniden üreten betikler
   fuzzy.js             → yazım hatasına dayanıklı arama (Türkçe Q klavye komşulukları, ek soyma)
   parser.js            → "2 dilim ekmek" gibi serbest metni ayrıştırma
   nutrition.js         → BMR/TDEE/VKİ/US Navy/hedef hesapları
@@ -255,8 +264,8 @@ test/                  → node:test testleri
 
 - **Hareket görselleri:** [RepDB](https://repdb.co) ücretsiz sürümünden alındı ("Exercise data by RepDB (repdb.co)"). Uygulama içinde kullanımı atıfla serbesttir. Görseller ayrı bir veri seti olarak yeniden dağıtılamaz. Lisans metni: `public/img/hareket/LICENSE-RepDB.md`. Atıf bağlantısı uygulamada hareket listesinde ve hareket ayrıntısında görünür.
 - **Simgeler:** [Lucide](https://lucide.dev) (ISC lisansı, `public/vendor/LICENSE-lucide.txt`).
-- **Barkodlu ürün verileri:** [Open Food Facts](https://world.openfoodfacts.org) (Open Database License — ODbL). Barkod sorgusunda o ürün kaydı alınır ve sitenin ürün listesine kaydedilir.
-- **Barkod okuyucu:** [ZXing (zxing-js)](https://github.com/zxing-js/library) (Apache-2.0, `public/vendor/LICENSE-zxing.txt`).
+- **Barkodlu ürün verileri:** © [Open Food Facts](https://world.openfoodfacts.org) katkıcıları, Open Database License (ODbL). Siteye gömülü Türkiye ürün listesi (`src/data/tr-products.js`) bu veriden süzülmüştür ve aynı lisansla paylaşılır. Barkod sorgusunda listede olmayan ürün canlı olarak alınır.
+- **Barkod okuyucu:** [ZXing (zxing-js)](https://github.com/zxing-js/library) (Apache-2.0, `public/vendor/LICENSE-zxing.txt`). Sunucuda JPEG çözmek için [jpeg-js](https://github.com/jpeg-js/jpeg-js) (BSD-3-Clause).
 - **Yazı tipi:** Inter (SIL Open Font License, `public/vendor/fonts/LICENSE-Inter.txt`).
 
 - Besin değerleri yaygın kaynaklardan derlenmiş **yaklaşık** ortalamalardır. Listedeki markalı ürünlerin (Ülker, Eti…) değerleri tipik paket etiketlerine göre yaklaşıktır. Üreticiler tarifleri değiştirebilir. Paketli üründe en doğru sonuç için barkodu okut.

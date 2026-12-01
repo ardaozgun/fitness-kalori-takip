@@ -6,8 +6,10 @@
  *    sonraki okutmalarda ve isimle aramada herkes bulur.
  * Besin anahtarı: "b:<barkod>".
  */
+import zlib from 'node:zlib';
 import { normalize, searchFoods } from './fuzzy.js';
 import { FOODS, FOOD_BY_KEY } from './foods-data.js';
+import { TR_PRODUCTS_GZ_BASE64 } from './data/tr-products.js';
 
 export const PRODUCT_KEY_RE = /^b:(\d{8,14})$/;
 export const productKey = (barcode) => `b:${barcode}`;
@@ -54,9 +56,14 @@ export function productToFood(row) {
   const srv = num(row.serving_g);
   const pkgUnit = row.liquid ? 'kutu' : 'paket';
   const pkgPortion = pkg ? { unit: pkgUnit, grams: pkg, label: `1 ${pkgUnit}` } : null;
-  const srvPortion = srv && srv !== pkg ? { unit: 'porsiyon', grams: srv, label: '1 porsiyon' } : null;
+  let srvPortion = srv && srv !== pkg ? { unit: 'porsiyon', grams: srv, label: '1 porsiyon' } : null;
+  const smallPack = pkg && (row.liquid ? pkg <= 500 : pkg <= 120);
+  // büyük pakette (1 L ayran, 400 g kavanoz) porsiyon bilinmiyorsa makul bir porsiyon: 1 su bardağı / 100 g
+  if (pkgPortion && !smallPack && !srvPortion) {
+    srvPortion = row.liquid ? { unit: 'su bardağı', grams: 200, label: '1 su bardağı' } : { unit: 'porsiyon', grams: 100, label: '1 porsiyon (100 g)' };
+  }
   // tek seferde yenen küçük paketlerde (gofret, cips, kutu içecek) varsayılan 1 paket
-  if (pkgPortion && (!srvPortion || pkg <= 120 || row.liquid)) portions.push(pkgPortion, srvPortion);
+  if (smallPack) portions.push(pkgPortion, srvPortion);
   else portions.push(srvPortion, pkgPortion);
   return {
     key: productKey(row.barcode),
@@ -104,6 +111,60 @@ export function offToRow(barcode, p) {
     liquid: isLiquid(p.quantity) || isLiquid(p.serving_size) ? 1 : 0,
     source: 'off',
   };
+}
+
+/* ── Gömülü Türkiye ürün listesi (Open Food Facts'ten süzülmüş, src/data/tr-products.js) ── */
+let DATASET = null;
+const PREFIX = 3;
+/** İlk kullanımda açılır: barkod haritası, arama listesi ve kelime önek dizini */
+function dataset() {
+  if (DATASET) return DATASET;
+  const rows = JSON.parse(zlib.gunzipSync(Buffer.from(TR_PRODUCTS_GZ_BASE64, 'base64')).toString('utf8'));
+  const byCode = new Map();
+  const foods = [];
+  const index = new Map();
+  const seen = new Set();
+  for (const [barcode, name, brand, kcal, protein, carbs, fat, fiber, serving, pkg, liquid] of rows) {
+    const food = productToFood({
+      barcode, name, brand, kcal, protein_g: protein, carbs_g: carbs, fat_g: fat, fiber_g: fiber,
+      serving_g: serving, package_g: pkg, liquid, source: 'off',
+    });
+    byCode.set(barcode, food);
+    // aynı adlı ürünün farklı barkodları (boyutları) aramada bir kez görünür: en çok okutulan
+    const sig = normalize(food.name);
+    if (seen.has(sig)) continue;
+    seen.add(sig);
+    const i = foods.push(food) - 1;
+    const words = new Set(normalize(`${food.name} ${brand || ''}`).split(' ').filter((w) => w.length >= PREFIX && !/^\d/.test(w)));
+    for (const w of words) {
+      const k = w.slice(0, PREFIX);
+      if (!index.has(k)) index.set(k, []);
+      index.get(k).push(i);
+    }
+  }
+  DATASET = { byCode, foods, index };
+  return DATASET;
+}
+/** Gömülü listedeki ürün sayısı (aramada görünen) */
+export const datasetSize = () => dataset().foods.length;
+/** Barkoda göre gömülü listedeki ürün */
+export const datasetFood = (barcode) => dataset().byCode.get(barcode) || null;
+const NOISE = new Set(['gram', 'adet', 'tane', 'paket', 'kutu', 'sise', 'porsiyon', 'dilim', 'bardak', 'kasik', 'yarim', 'ceyrek', 'bir', 'iki', 'uc', 'dort', 'bes', 'yedim', 'ictim', 'icin', 'ile', 'kahvalti', 'ogle', 'aksam']);
+/**
+ * Metindeki kelimelerle ilk 3 harfi tutan ürünler (aramada tüm listeyi taramamak için).
+ * Ör. "ülker çikolatalı gofret" → "ulk", "cik", "gof" ile başlayan kelimeleri olan ürünler.
+ */
+export function datasetCandidates(text, max = 150) {
+  const { foods, index } = dataset();
+  const words = normalize(text).split(' ').filter((w) => w.length >= PREFIX && !/^\d/.test(w) && !NOISE.has(w));
+  if (!words.length) return [];
+  const lists = [...new Set(words.map((w) => w.slice(0, PREFIX)))].map((k) => index.get(k) || []).filter((l) => l.length);
+  if (!lists.length) return [];
+  // listeler en çok okutulandan aza sıralı; önce birden çok kelimeyi birden tutanlar
+  const hits = new Map();
+  for (const list of lists) for (const i of list) hits.set(i, (hits.get(i) || 0) + 1);
+  const ranked = [...hits].sort((a, b) => b[1] - a[1] || a[0] - b[0]).slice(0, max);
+  return ranked.map(([i]) => foods[i]);
 }
 
 export class OffUnavailable extends Error {}
@@ -204,6 +265,7 @@ export function registerProductRoutes(app, { getDb, HttpError, bad, str, off, cl
     const seen = new Set(LOCAL_NAMES);
     cache = [];
     for (const food of rows.map(productToFood)) {
+      if (datasetFood(food.barcode)) continue; // gömülü listede zaten var
       const k = `${normalize(food.name)}|${Math.round(food.per100.kcal)}`;
       if (seen.has(k)) continue;
       seen.add(k);
@@ -253,6 +315,8 @@ export function registerProductRoutes(app, { getDb, HttpError, bad, str, off, cl
   async function lookup(barcode) {
     const row = await getRow(barcode);
     if (row) return { food: productToFood(row) };
+    const known = datasetFood(barcode);
+    if (known) return { food: known };
     const miss = misses.get(barcode);
     if (miss && clock() - miss.at < MISS_MS) return notFound(barcode, miss.reason, miss);
     if (!off?.enabled) return notFound(barcode, 'unavailable', { message: 'Ürün veritabanı bağlantısı kapalı.' });
@@ -283,7 +347,7 @@ export function registerProductRoutes(app, { getDb, HttpError, bad, str, off, cl
     if (!m) return null;
     const row = await getRow(m[1]);
     if (row) return productToFood(row);
-    return (await lookup(m[1])).food;
+    return datasetFood(m[1]) || (await lookup(m[1])).food;
   }
 
   /** Kayıtlı ürünleri anahtar listesiyle toplu getirir (menüler için; ağ isteği yapmaz) */
@@ -291,7 +355,12 @@ export function registerProductRoutes(app, { getDb, HttpError, bad, str, off, cl
     const codes = [...new Set(keys.map((k) => PRODUCT_KEY_RE.exec(String(k || ''))?.[1]).filter(Boolean))];
     if (!codes.length) return new Map();
     const rows = await db().all(`SELECT ${COLS} FROM food_products WHERE barcode IN (${codes.map(() => '?').join(', ')})`, ...codes);
-    return new Map(rows.map((r) => { const f = productToFood(r); return [f.key, f]; }));
+    const out = new Map(codes.map((c) => datasetFood(c)).filter(Boolean).map((f) => [f.key, f]));
+    for (const r of rows) {
+      const f = productToFood(r);
+      out.set(f.key, f);
+    }
+    return out;
   }
 
   const lookupLimiter = rateLimiter({ windowMs: 60_000, max: 40, keyOf: (req) => `bc:${req.user.id}`, message: 'Çok hızlı barkod sorguluyorsun. Biraz bekleyip tekrar dene.' });
@@ -337,19 +406,30 @@ export function registerProductRoutes(app, { getDb, HttpError, bad, str, off, cl
   });
 
   /** Bulunamayan barkodu listedeki bir ürüne bağlar: değerler o üründen alınır, herkes için kaydedilir */
-  app.post('/api/foods/products/link', addLimiter, async (req, res) => {
-    const barcode = cleanBarcode(req.body?.barcode);
+  /** Barkodu listedeki bir ürüne bağlar (uygulama ve Telegram botu ortak) */
+  async function linkBarcode(userId, rawBarcode, foodKey, rawName) {
+    const barcode = cleanBarcode(rawBarcode);
     if (!validBarcode(barcode)) throw bad('Barkod hatalı görünüyor.');
-    const key = String(req.body?.food_key || '');
-    const productRow = PRODUCT_KEY_RE.test(key) ? await getRow(PRODUCT_KEY_RE.exec(key)[1]) : null;
-    const food = FOOD_BY_KEY.get(key) || (productRow ? productToFood(productRow) : null);
+    const key = String(foodKey || '');
+    const code = PRODUCT_KEY_RE.exec(key)?.[1];
+    const productRow = code ? await getRow(code) : null;
+    const food = FOOD_BY_KEY.get(key) || (productRow ? productToFood(productRow) : null) || (code ? datasetFood(code) : null);
     if (!food) throw bad('Listeden bir ürün seç.');
     if (await getRow(barcode)) throw new HttpError(409, 'Bu barkod zaten kayıtlı. Tekrar okutursan ürün gelir.');
-    const name = typeof req.body?.name === 'string' && req.body.name.trim().length >= 2 ? cleanText(req.body.name, 80) : null;
+    const name = typeof rawName === 'string' && rawName.trim().length >= 2 ? cleanText(rawName, 80) : null;
     misses.delete(barcode);
-    const saved = await saveRow(rowFromFood(barcode, food, name), req.user.id);
-    res.status(201).json({ food: productToFood(saved), based_on: food.name });
+    const saved = await saveRow(rowFromFood(barcode, food, name), userId);
+    return { food: productToFood(saved), based_on: food.name };
+  }
+  app.post('/api/foods/products/link', addLimiter, async (req, res) => {
+    res.status(201).json(await linkBarcode(req.user.id, req.body?.barcode, req.body?.food_key, req.body?.name));
   });
+
+  /** Barkoda bağlanabilecek ürünleri isimle arar (özel besin/menü hariç) */
+  async function searchLinkable(query, limit = 8) {
+    const q = String(query || '').slice(0, 100);
+    return searchFoods(q, [...FOODS, ...(await allProducts()), ...datasetCandidates(q)], { limit, minScore: 0.5 }).map((r) => r.food);
+  }
 
   // ── Yönetici: üyelerin eklediği ürünler ──
   app.get('/api/admin/products', requireAdmin, async (req, res) => {
@@ -359,6 +439,7 @@ export function registerProductRoutes(app, { getDb, HttpError, bad, str, off, cl
       ORDER BY p.created_at DESC LIMIT 200`);
     const counts = await db().get("SELECT COUNT(*) AS total, SUM(CASE WHEN source <> 'off' THEN 1 ELSE 0 END) AS by_users FROM food_products");
     res.json({
+      builtin: datasetSize(),
       products: rows.map((r) => ({ ...r, kcal: Number(r.kcal), created_at: isoTime(r.created_at) })),
       total: Number(counts?.total || 0),
       by_users: Number(counts?.by_users || 0),
@@ -372,5 +453,5 @@ export function registerProductRoutes(app, { getDb, HttpError, bad, str, off, cl
     res.json({ ok: true });
   });
 
-  return { findProduct, allProducts, productsByKeys, lookup };
+  return { findProduct, allProducts, productsByKeys, lookup, linkBarcode, searchLinkable };
 }

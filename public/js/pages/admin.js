@@ -424,13 +424,14 @@ function productsCard(ctx) {
     h('div', { class: 'card-head' }, h('div', { class: 'title-row' }, iconTile('scan-barcode', 'brand', 'sm'),
       h('div', {}, h('h2', {}, 'Barkodlu ürünler'), h('div', { class: 'sub' }, 'Okutulan ürünler herkesin listesinde çıkar. Değerleri yanlış girilen ürünü buradan sil.')))),
     body);
-  api('/admin/products').then(({ products, total, by_users: byUsers }) => {
+  api('/admin/products').then(({ products, total, by_users: byUsers, builtin }) => {
+    const builtinNote = builtin ? `Siteye gömülü ${fmt0(builtin)} Türkiye ürünü barkodla ve isimle her zaman bulunur. ` : '';
     if (!products.length) {
-      body.replaceChildren(h('p', { class: 'small muted' }, 'Henüz kimse barkod okutmadı.'));
+      body.replaceChildren(h('p', { class: 'small muted' }, `${builtinNote}Listede olmayan bir barkodu henüz kimse okutmadı.`));
       return;
     }
     body.replaceChildren(
-      h('p', { class: 'small muted' }, `Toplam ${fmt0(total)} ürün · ${fmt0(byUsers)} tanesini üyeler ekledi (listeden eşleyerek ya da etiketten), diğerleri Open Food Facts'ten.`),
+      h('p', { class: 'small muted' }, `${builtinNote}Okutulup eklenen ${fmt0(total)} ürün: ${fmt0(byUsers)} tanesini üyeler ekledi (listeden eşleyerek ya da etiketten), diğerleri Open Food Facts'ten canlı geldi.`),
       h('div', { class: 'table-wrap' }, h('table', { class: 'admin-table' },
         h('thead', {}, h('tr', {}, ...['Ürün', 'Barkod', '100 g', 'Kaynak', 'Ekleyen', 'Tarih', ''].map((x) => h('th', {}, x)))),
         h('tbody', {}, products.map((p) => h('tr', {},

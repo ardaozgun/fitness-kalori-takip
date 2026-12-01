@@ -50,40 +50,66 @@ const ADJACENT = (() => {
 // Seslice/yazımsal olarak sık karışan harfler (ör. k↔g yumuşaması, ı↔i sadeleşmesi zaten var)
 const SIMILAR = new Set(['kg', 'gk', 'td', 'dt', 'pb', 'bp', 'cs', 'sc', 'cj', 'jc', 'vw', 'wv', 'ou', 'uo', 'ie', 'ei']);
 
+const isDigit = (ch) => ch >= '0' && ch <= '9';
+const SUB_COST = new Map();
 function substitutionCost(a, b) {
   if (a === b) return 0;
-  if (ADJACENT.get(a)?.has(b)) return 0.5;
-  if (SIMILAR.has(a + b)) return 0.6;
-  if (/[0-9]/.test(a) !== /[0-9]/.test(b)) return 1.2;
-  return 1;
+  const key = a + b;
+  let cost = SUB_COST.get(key);
+  if (cost === undefined) {
+    if (ADJACENT.get(a)?.has(b)) cost = 0.5;
+    else if (SIMILAR.has(key)) cost = 0.6;
+    else if (isDigit(a) !== isDigit(b)) cost = 1.2;
+    else cost = 1;
+    SUB_COST.set(key, cost);
+  }
+  return cost;
 }
 
 /** Ağırlıklı Damerau-Levenshtein (bitişik harf yer değiştirmesi dahil). */
+// tekrar kullanılan satır tamponları (her çağrıda yeni dizi ayırmamak için)
+let ROW0 = new Float64Array(64);
+let ROW1 = new Float64Array(64);
+let ROW2 = new Float64Array(64);
 export function editDistance(a, b) {
   const n = a.length;
   const m = b.length;
   if (!n) return m;
   if (!m) return n;
-  const d = Array.from({ length: n + 1 }, () => new Float64Array(m + 1));
-  for (let i = 0; i <= n; i++) d[i][0] = i;
-  for (let j = 0; j <= m; j++) d[0][j] = j;
-  for (let i = 1; i <= n; i++) {
-    for (let j = 1; j <= m; j++) {
-      // aynı harfin tekrarı ("ekmmek") ucuz silme
-      const delCost = i > 1 && a[i - 1] === a[i - 2] ? 0.5 : 1;
-      const insCost = j > 1 && b[j - 1] === b[j - 2] ? 0.5 : 1;
-      let v = Math.min(
-        d[i - 1][j] + delCost,
-        d[i][j - 1] + insCost,
-        d[i - 1][j - 1] + substitutionCost(a[i - 1], b[j - 1]),
-      );
-      if (i > 1 && j > 1 && a[i - 1] === b[j - 2] && a[i - 2] === b[j - 1]) {
-        v = Math.min(v, d[i - 2][j - 2] + 0.7);
-      }
-      d[i][j] = v;
-    }
+  if (ROW0.length < m + 1) {
+    ROW0 = new Float64Array(m + 1);
+    ROW1 = new Float64Array(m + 1);
+    ROW2 = new Float64Array(m + 1);
   }
-  return d[n][m];
+  // d[i-2] = pp, d[i-1] = prev, d[i] = cur
+  let pp = ROW0;
+  let prev = ROW1;
+  let cur = ROW2;
+  for (let j = 0; j <= m; j++) prev[j] = j;
+  for (let i = 1; i <= n; i++) {
+    cur[0] = i;
+    const ai = a[i - 1];
+    // aynı harfin tekrarı ("ekmmek") ucuz silme
+    const delCost = i > 1 && ai === a[i - 2] ? 0.5 : 1;
+    for (let j = 1; j <= m; j++) {
+      const insCost = j > 1 && b[j - 1] === b[j - 2] ? 0.5 : 1;
+      let v = prev[j] + delCost;
+      const ins = cur[j - 1] + insCost;
+      if (ins < v) v = ins;
+      const sub = prev[j - 1] + substitutionCost(ai, b[j - 1]);
+      if (sub < v) v = sub;
+      if (i > 1 && j > 1 && ai === b[j - 2] && a[i - 2] === b[j - 1]) {
+        const tr = pp[j - 2] + 0.7;
+        if (tr < v) v = tr;
+      }
+      cur[j] = v;
+    }
+    const t = pp;
+    pp = prev;
+    prev = cur;
+    cur = t;
+  }
+  return prev[m];
 }
 
 export function similarity(a, b) {
@@ -100,8 +126,17 @@ const SUFFIXES = [
   'i', 'u', 'a', 'e',
 ];
 
-/** Kelimenin olası kök hâlleri: "ekmegi" → ["ekmegi", "ekmeg", "ekmek"] */
+const STEMS = new Map();
+/** Kelimenin olası kök hâlleri: "ekmegi" → ["ekmegi", "ekmeg", "ekmek"] (önbellekli) */
 function stemVariants(word) {
+  let cached = STEMS.get(word);
+  if (cached) return cached;
+  cached = computeStems(word);
+  if (STEMS.size > 20_000) STEMS.clear();
+  STEMS.set(word, cached);
+  return cached;
+}
+function computeStems(word) {
   const out = new Set([word]);
   for (const suf of SUFFIXES) {
     if (word.length - suf.length >= 3 && word.endsWith(suf)) {
@@ -116,7 +151,19 @@ function stemVariants(word) {
   return [...out];
 }
 
+// kelime çifti skorları önbelleği: ürün adlarında aynı kelimeler ("gofret", "çikolatalı") çok tekrarlanır
+const WORD_SIM = new Map();
 function wordSimilarity(q, c) {
+  const key = `${q}|${c}`;
+  let v = WORD_SIM.get(key);
+  if (v === undefined) {
+    v = computeWordSimilarity(q, c);
+    if (WORD_SIM.size > 200_000) WORD_SIM.clear();
+    WORD_SIM.set(key, v);
+  }
+  return v;
+}
+function computeWordSimilarity(q, c) {
   let best = 0;
   for (const v of stemVariants(q)) {
     // ek atılarak bulunan eşleşme, kelimenin kendisiyle eşleşmenin biraz gerisinde kalır
@@ -148,12 +195,19 @@ export function scoreName(qNorm, cNorm) {
   const cWords = cNorm.split(' ');
   if (qWords.length && cWords.length) {
     // her sorgu kelimesi için en iyi aday kelime
-    const perQuery = qWords.map((qw) => Math.max(...cWords.map((cw) => wordSimilarity(qw, cw))));
-    const qCoverage = perQuery.reduce((s, v) => s + v, 0) / qWords.length;
+    const sims = qWords.map((qw) => cWords.map((cw) => wordSimilarity(qw, cw)));
+    const qCoverage = sims.reduce((s, row) => s + Math.max(...row), 0) / qWords.length;
     // aday kelimelerinin ne kadarı karşılandı
-    const perCand = cWords.map((cw) => Math.max(...qWords.map((qw) => wordSimilarity(qw, cw))));
-    const cCoverage = perCand.reduce((s, v) => s + v, 0) / cWords.length;
-    const tokenScore = qCoverage * 0.75 + cCoverage * 0.25;
+    let cSum = 0;
+    for (let j = 0; j < cWords.length; j++) {
+      let best = 0;
+      for (let i = 0; i < qWords.length; i++) if (sims[i][j] > best) best = sims[i][j];
+      cSum += best;
+    }
+    const cCoverage = cSum / cWords.length;
+    let tokenScore = qCoverage * 0.75 + cCoverage * 0.25;
+    // hiçbir kelime gerçekten benzemiyorsa (yalnızca klavye komşuluğu tesadüfü) eşleşme sayılmaz
+    if (qCoverage < 0.55) tokenScore *= 0.85;
     score = Math.max(score, tokenScore);
   }
   return Math.min(1, score);

@@ -17,7 +17,7 @@ import { registerPeriodRoutes, periodCleanupStatements } from './periods.js';
 import { registerCommunityRoutes, communityCleanupStatements } from './community.js';
 import { registerTelegramRoutes, telegramCleanupStatements } from './telegram-bot.js';
 import { createTelegramClient } from './telegram.js';
-import { registerProductRoutes, createOffClient, PRODUCT_KEY_RE } from './products.js';
+import { registerProductRoutes, createOffClient, PRODUCT_KEY_RE, datasetCandidates } from './products.js';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const ROOT = path.resolve(here, '..');
@@ -555,9 +555,13 @@ export function createApp({ app = express(), db: dbSource, ai, loginRequired = t
     const lookupMap = new Map([...customByKey, ...(await products.productsByKeys(productKeysIn(menuRows)))]);
     return { custom, customByKey, menus: menuRows.map((r) => resolveMenu(r, lookupMap)) };
   }
-  async function foodsFor(userId) {
+  /**
+   * Arama/ayrıştırma için besin listesi: menüler, özel besinler, temel liste, üyelerin okuttuğu ürünler
+   * ve (metin verilirse) gömülü Türkiye ürün listesinden metindeki kelimelere uyanlar.
+   */
+  async function foodsFor(userId, text = '') {
     const [{ custom, menus }, branded] = await Promise.all([loadUserFoods(userId), products.allProducts()]);
-    return [...menus.map((m) => m.food), ...custom, ...FOODS, ...branded];
+    return [...menus.map((m) => m.food), ...custom, ...FOODS, ...branded, ...(text ? datasetCandidates(text) : [])];
   }
   async function findMenu(userId, id) {
     const row = await db.get('SELECT * FROM saved_menus WHERE id = ? AND user_id = ?', Number(id), userId);
@@ -579,7 +583,7 @@ export function createApp({ app = express(), db: dbSource, ai, loginRequired = t
 
   app.get('/api/foods/search', async (req, res) => {
     const q = String(req.query.q || '').slice(0, 100);
-    const results = searchFoods(q, await foodsFor(req.user.id), { limit: 10 });
+    const results = searchFoods(q, await foodsFor(req.user.id, q), { limit: 10 });
     res.json({
       query: q,
       results: results.map((r) => ({ ...foodSummary(r.food), score: r.score, matched: r.matched })),
@@ -606,7 +610,7 @@ export function createApp({ app = express(), db: dbSource, ai, loginRequired = t
 
   app.post('/api/foods/parse', async (req, res) => {
     const text = str(req.body?.text, 'Metin', { min: 1, max: 1500 });
-    const foods = await foodsFor(req.user.id);
+    const foods = await foodsFor(req.user.id, text);
     const parsed = parseMealText(text, foods);
     let items = parsed.items.map((it) => ({
       input: it.input,
@@ -999,6 +1003,7 @@ export function createApp({ app = express(), db: dbSource, ai, loginRequired = t
     foodsFor, parseMealText, prepareEntryItems, insertEntries, loadUserFoods, dayPayload,
     logProgramDay: social.logProgramDay, listPeriods: periods.listFor, startPeriod: periods.startPeriod,
     addProgressPhoto: tracking.addPhoto,
+    lookupBarcode: products.lookup, linkBarcode: products.linkBarcode, searchLinkable: products.searchLinkable,
   });
   registerCommunityRoutes(app, {
     getDb: () => db, HttpError, bad, str, isoTime, clock, requireAdmin, isAdminUser, LOCAL_USER_EMAIL, broadcastTelegram: tg.broadcast, sendTelegramTo: tg.sendTo,
