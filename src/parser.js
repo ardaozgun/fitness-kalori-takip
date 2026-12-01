@@ -215,12 +215,14 @@ export function parseSegment(segment, foods) {
   const tokens = tokenize(segment);
   let qty = null;
   let unit = null;
+  let fractionWord = null; // "yarım" / "çeyrek" — "yarım ekmek" gibi porsiyon adlarının parçası olabilir
   const rest = [];
   for (let i = 0; i < tokens.length;) {
     if (qty === null) {
       const q = readQuantity(tokens, i);
       if (q) {
         qty = q.value;
+        if (q.length === 1 && (tokens[i] === 'yarim' || tokens[i] === 'ceyrek')) fractionWord = tokens[i];
         i += q.length;
         const u = matchUnitAt(tokens, i);
         if (u && !unit) {
@@ -246,11 +248,19 @@ export function parseSegment(segment, foods) {
   // "yarım ekmek" özel durumu: yarım → qty 0.5, ekmek kelimesi besin adı olarak kalır
   const query = rest.join(' ');
   const matches = query ? searchFoods(query, foods, { limit: 6 }) : [];
-  const best = matches[0];
+  let best = matches[0];
   const base = { input: segment, query, qty, unit, suggestions: matches.map(toSuggestion) };
   if (!best) return { ...base, food: null, score: 0, grams: null, portion_label: null };
 
-  const { grams, label } = resolveGrams(best.food, qty, unit, rest);
+  // "yarım ekmek kokoreç", "çeyrek ekmek döner": "yarım ekmek" besinin kendi porsiyon adıysa onu kullan
+  const fractionPortion = (food) => fractionWord && !unit
+    && food.portions.find((p) => rest.some((t) => normalize(p.unit) === `${fractionWord} ${t}`));
+  if (fractionWord && !unit && rest.length >= 2) {
+    const alt = searchFoods(rest.slice(1).join(' '), foods, { limit: 1 })[0];
+    if (alt && alt.score >= 0.85 && fractionPortion(alt.food)) best = alt;
+  }
+  const fp = fractionPortion(best.food);
+  const { grams, label } = fp ? { grams: fp.grams, label: fp.unit } : resolveGrams(best.food, qty, unit, rest);
   return {
     ...base,
     food: best.food,

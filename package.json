@@ -8,7 +8,8 @@
     "start": "node server.js",
     "dev": "node --watch server.js",
     "test": "node --test \"test/*.test.js\"",
-    "vendor:chart": "node -e \"require('fs').copyFileSync('node_modules/chart.js/dist/chart.umd.min.js','public/vendor/chart.umd.min.js')\""
+    "vendor:chart": "node -e \"require('fs').copyFileSync('node_modules/chart.js/dist/chart.umd.min.js','public/vendor/chart.umd.min.js')\"",
+    "vendor:zxing": "node -e \"require('fs').copyFileSync('node_modules/@zxing/library/umd/index.min.js','public/vendor/zxing.min.js')\""
   },
   "engines": {
     "node": ">=20.12"
@@ -21,6 +22,7 @@
     "pg": "^8.23.1"
   },
   "devDependencies": {
+    "@zxing/library": "^0.23.0",
     "chart.js": "^4.6.2"
   }
 }

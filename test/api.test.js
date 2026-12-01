@@ -4,6 +4,9 @@ import { openDatabase, databaseConfig } from '../src/db.js';
 import { createApp } from '../src/create-app.js';
 import { createAI } from '../src/ai.js';
 import { FOODS } from '../src/foods-data.js';
+import { createOffClient, validBarcode, offToRow } from '../src/products.js';
+import { parseMealText } from '../src/parser.js';
+import { searchFoods } from '../src/fuzzy.js';
 
 const fakeClient = {
   calls: [],
@@ -51,7 +54,7 @@ before(async () => {
     const { default: pg } = await import('pg');
     const c = new pg.Client({ connectionString: PG_URL });
     await c.connect();
-    await c.query('DROP TABLE IF EXISTS user_notices, telegram_pending, telegram_prompts, telegram_links, announcement_reads, announcements, diet_periods, progress_photos, steps, workout_schedule, messages, friendships, workout_sessions, workout_programs, activity, logins, counters, saved_menus, body_metrics, custom_foods, entries, meal_photos, profiles, sessions, users CASCADE');
+    await c.query('DROP TABLE IF EXISTS food_products, user_notices, telegram_pending, telegram_prompts, telegram_links, announcement_reads, announcements, diet_periods, progress_photos, steps, workout_schedule, messages, friendships, workout_sessions, workout_programs, activity, logins, counters, saved_menus, body_metrics, custom_foods, entries, meal_photos, profiles, sessions, users CASCADE');
     await c.end();
   }
   const listen = (app) => new Promise((resolve) => {
@@ -1785,4 +1788,199 @@ test('verilerimi sıfırla: tüm kayıtlar silinir, hesap/arkadaş/mesaj kalır,
   // arkadaşlık ve mesaj korunur
   assert.equal((await api('/friends')).data.friends.length, 1);
   assert.equal((await api(`/chat/${uf.id}/messages`)).data.messages.length, 1);
+});
+
+test('barkod: Open Food Facts ürünü, önbellek, bulunamayanı üye ekler (herkese açık), arama, kayıt, menü ve yönetici silme', async () => {
+  const BROWNI = '8690526018195';
+  const COLA = '5449000000996';
+  const MISSING = '8691111111116';
+  const NO_NUTRITION = '8692222222227';
+  const DOWN = '4000000000006';
+  const ETI_UNKNOWN = '8690526999999'; // Eti'nin barkod öneki, veritabanında yok
+  const BURCAK = '8693333333338'; // adı var, değerleri yok → listedeki Eti Burçak'tan alınır
+  const calls = [];
+  const json = (status, data) => new Response(JSON.stringify(data), { status, headers: { 'Content-Type': 'application/json' } });
+  const fakeFetch = async (url, opts) => {
+    calls.push(url);
+    assert.match(opts.headers['User-Agent'], /CalorieTracker/);
+    const code = /\/api\/v2\/product\/(\d+)\?/.exec(url)?.[1];
+    if (code === BROWNI) {
+      return json(200, { status: 1, product: { product_name: 'Browni Intense', brands: 'Eti', quantity: '45 g', product_quantity: 45, serving_quantity: '45', nutriments: { 'energy-kcal_100g': 462, proteins_100g: 5.6, carbohydrates_100g: 53, fat_100g: 25, fiber_100g: 2.4 } } });
+    }
+    if (code === COLA) {
+      // yalnızca kJ verilmiş ürün; uzun şirket adı isme eklenmez
+      return json(200, { status: 1, product: { product_name: 'Coca-Cola Original', brands: 'COCA-COLA SERVICES SA/NV', quantity: '330 ml', product_quantity: '330', serving_size: '1 portion (330 ml)', serving_quantity: 330, nutriments: { energy_100g: 180, carbohydrates_100g: 10.6 } } });
+    }
+    if (code === NO_NUTRITION) return json(200, { status: 1, product: { product_name: 'Gizemli Ürün', nutriments: {} } });
+    if (code === BURCAK) return json(200, { status: 1, product: { product_name: 'Burçak', brands: 'Eti', nutriments: {} } });
+    if (code === DOWN) return new Response('<html>503</html>', { status: 503 });
+    return json(404, { status: 0, status_verbose: 'product not found' });
+  };
+  // PostgreSQL testlerinde veritabanı ortak olduğundan yönetici e-postayla belirlenir
+  const app = createApp({ db: await freshDb(), ai: createAI({ foods: FOODS }), adminEmails: ['admin@bar.com'], authLimit: { windowMs: 60_000, max: 1000 }, off: createOffClient({ fetchImpl: fakeFetch }) });
+  const srv = await new Promise((resolve) => { const s = app.listen(0, '127.0.0.1', () => resolve(s)); });
+  try {
+    const root = `http://127.0.0.1:${srv.address().port}`;
+    const admin = client(() => root);
+    const api = client(() => root);
+    await admin('/auth/register', { method: 'POST', body: { name: 'Yönetici', email: 'admin@bar.com', password: '123456', phone: '0532 111 22 33' } });
+    await api('/auth/register', { method: 'POST', body: { name: 'Barkodcu', email: 'barkod@bar.com', password: '123456', phone: '0532 111 22 33' } });
+
+    // Open Food Facts'ten gelir ve kaydedilir
+    const first = await api(`/foods/barcode/${BROWNI}`);
+    assert.equal(first.status, 200);
+    assert.equal(first.data.food.key, `b:${BROWNI}`);
+    assert.equal(first.data.food.name, 'Eti Browni Intense');
+    assert.equal(first.data.food.product, true);
+    assert.equal(first.data.food.per100.kcal, 462);
+    assert.deepEqual(first.data.food.portions[0], { unit: 'paket', grams: 45, label: '1 paket' });
+    assert.equal(calls.length, 1);
+    // ikinci okutmada internete gidilmez
+    assert.equal((await admin(`/foods/barcode/${BROWNI}`)).data.food.name, 'Eti Browni Intense');
+    assert.equal(calls.length, 1);
+    // boşluklu/tireli yazım kabul edilir; kontrol hanesi yanlışsa reddedilir
+    assert.equal((await api('/foods/barcode/8690526-018195')).data.food.key, `b:${BROWNI}`);
+    assert.equal((await api('/foods/barcode/8690526018190')).status, 400);
+    assert.equal((await api('/foods/barcode/12345')).status, 400);
+
+    // kJ → kcal, içecekte "kutu" porsiyonu, uzun şirket adı eklenmez
+    const cola = (await api(`/foods/barcode/${COLA}`)).data.food;
+    assert.equal(cola.name, 'Coca-Cola Original');
+    assert.equal(cola.per100.kcal, 43);
+    assert.deepEqual(cola.portions[0], { unit: 'kutu', grams: 330, label: '1 kutu' });
+
+    // bulunamayan barkod tekrar tekrar sorulmaz
+    const missing = await api(`/foods/barcode/${MISSING}`);
+    assert.deepEqual([missing.data.food, missing.data.reason], [null, 'not_found']);
+    const before = calls.length;
+    assert.equal((await api(`/foods/barcode/${MISSING}`)).data.reason, 'not_found');
+    assert.equal(calls.length, before);
+    // kalori bilgisi olmayan ürün ve erişilemeyen sunucu
+    const noNut = (await api(`/foods/barcode/${NO_NUTRITION}`)).data;
+    assert.deepEqual([noNut.food, noNut.reason, noNut.name], [null, 'no_nutrition', 'Gizemli Ürün']);
+    assert.ok(Array.isArray(noNut.suggestions));
+
+    // adı belli ama değerleri yok: listedeki çok benzer üründen değerler kendiliğinden alınır
+    const burcak = (await api(`/foods/barcode/${BURCAK}`)).data;
+    assert.equal(burcak.estimated, true);
+    assert.equal(burcak.based_on, 'Eti Burçak');
+    assert.equal(burcak.food.name, 'Eti Burçak');
+    assert.equal(burcak.food.per100.kcal, FOODS.find((f) => f.key === 'eti_burcak').per100.kcal);
+    assert.equal(burcak.food.source, 'match');
+
+    // hiç bilinmeyen barkod: firma önekinden (Eti) öneri listesi gelir; kullanıcı sadece seçer, değer girmez
+    const etiUnknown = (await api(`/foods/barcode/${ETI_UNKNOWN}`)).data;
+    assert.equal(etiUnknown.reason, 'not_found');
+    assert.equal(etiUnknown.query, 'Eti');
+    assert.ok(etiUnknown.suggestions.length >= 3);
+    assert.ok(etiUnknown.suggestions.every((f) => f.name.startsWith('Eti')), etiUnknown.suggestions.map((f) => f.name).join(','));
+    assert.equal((await api('/foods/products/link', { method: 'POST', body: { barcode: ETI_UNKNOWN, food_key: 'yok_boyle_bir_sey' } })).status, 400);
+    assert.equal((await api('/foods/products/link', { method: 'POST', body: { barcode: ETI_UNKNOWN, food_key: 'c1' } })).status, 400); // özel besin bağlanamaz
+    const linked = await api('/foods/products/link', { method: 'POST', body: { barcode: ETI_UNKNOWN, food_key: 'eti_popkek' } });
+    assert.equal(linked.status, 201);
+    assert.equal(linked.data.food.name, 'Eti Popkek');
+    assert.equal(linked.data.food.key, `b:${ETI_UNKNOWN}`);
+    assert.deepEqual(linked.data.food.portions[0], { unit: 'paket', grams: 60, label: '1 paket' });
+    assert.equal((await api('/foods/products/link', { method: 'POST', body: { barcode: ETI_UNKNOWN, food_key: 'eti_cin' } })).status, 409);
+    // başka üye okutunca direkt gelir
+    assert.equal((await admin(`/foods/barcode/${ETI_UNKNOWN}`)).data.food.name, 'Eti Popkek');
+    // barkodlu ürüne de bağlanabilir (aynı ürünün farklı barkodu)
+    const SECOND = '8690000000012';
+    assert.equal((await api(`/foods/barcode/${SECOND}`)).data.reason, 'not_found');
+    const linked2 = await api('/foods/products/link', { method: 'POST', body: { barcode: SECOND, food_key: `b:${COLA}` } });
+    assert.equal(linked2.data.food.name, 'Coca-Cola Original');
+    assert.deepEqual(linked2.data.food.portions[0], { unit: 'kutu', grams: 330, label: '1 kutu' });
+    const down = (await api(`/foods/barcode/${DOWN}`)).data;
+    assert.deepEqual([down.food, down.reason], [null, 'unavailable']);
+    assert.match(down.message, /503/);
+
+    // üye etiketten girer → herkes için kaydedilir
+    const productBody = { barcode: MISSING, name: 'Banada', brand: 'Torku', kcal: 550, protein: 5, carbs: 57, fat: 34, package_g: 400 };
+    assert.equal((await api('/foods/products', { method: 'POST', body: { ...productBody, kcal: undefined } })).status, 400);
+    assert.equal((await api('/foods/products', { method: 'POST', body: { ...productBody, carbs: 80 } })).status, 400); // toplam > 100 g
+    assert.equal((await api('/foods/products', { method: 'POST', body: { ...productBody, barcode: '8691111111110' } })).status, 400);
+    const added = await api('/foods/products', { method: 'POST', body: productBody });
+    assert.equal(added.status, 201);
+    assert.equal(added.data.food.name, 'Torku Banada');
+    assert.equal(added.data.food.source, 'user');
+    assert.equal((await api('/foods/products', { method: 'POST', body: productBody })).status, 409);
+    assert.equal((await api('/foods/products', { method: 'POST', body: { ...productBody, barcode: BROWNI } })).status, 409);
+    // başka üye okutunca bulur (önceki "bulunamadı" hafızası temizlenir)
+    assert.equal((await admin(`/foods/barcode/${MISSING}`)).data.food.name, 'Torku Banada');
+
+    // isimle aramada ve yazarak eklemede barkodlu ürünler de çıkar
+    const search = (await api(`/foods/search?q=${encodeURIComponent('coca cola original')}`)).data.results;
+    assert.equal(search[0].key, `b:${COLA}`);
+    assert.equal(search[0].brand, 'COCA-COLA SERVICES SA/NV');
+    const parsed = (await api('/foods/parse', { method: 'POST', body: { text: '1 kutu coca cola original' } })).data.items;
+    assert.equal(parsed[0].food_key, `b:${COLA}`);
+    assert.equal(parsed[0].grams, 330);
+
+    // günlüğe kayıt: değerler sunucudaki üründen hesaplanır
+    const entry = await api('/entries', { method: 'POST', body: { date: today, meal: 'snack', items: [{ food_key: `b:${BROWNI}`, grams: 45, per100: { kcal: 1 } }] } });
+    assert.equal(entry.status, 201);
+    assert.equal(entry.data.entries[0].name, 'Eti Browni Intense');
+    assert.equal(entry.data.entries[0].kcal, 207.9);
+    assert.ok((await api('/foods/recent')).data.foods.some((f) => f.key === `b:${BROWNI}`));
+
+    // menüde barkodlu ürün çözülür
+    const menu = await api('/menus', { method: 'POST', body: { name: 'Atıştırma', items: [{ food_key: `b:${BROWNI}`, grams: 45 }, { food_key: `b:${COLA}`, grams: 330 }] } });
+    assert.equal(menu.status, 201);
+    assert.equal(menu.data.menu.items[0].food_key, `b:${BROWNI}`);
+    assert.equal(menu.data.menu.totals.kcal, 349.8);
+    assert.equal((await api('/menus')).data.menus[0].items[1].food_key, `b:${COLA}`);
+
+    // yönetici listesi ve silme
+    assert.equal((await api('/admin/products')).status, 403);
+    const list = (await admin('/admin/products')).data;
+    assert.equal(list.total, 6);
+    assert.equal(list.by_users, 4);
+    const banada = list.products.find((p) => p.barcode === MISSING);
+    assert.equal(banada.user_name, 'Barkodcu');
+    assert.equal(banada.source, 'user');
+    assert.ok(!Number.isNaN(Date.parse(banada.created_at)));
+    assert.equal((await api(`/admin/products/${MISSING}`, { method: 'DELETE' })).status, 403);
+    assert.equal((await admin(`/admin/products/${MISSING}`, { method: 'DELETE' })).status, 200);
+    assert.equal((await admin(`/admin/products/${MISSING}`, { method: 'DELETE' })).status, 404);
+    assert.equal((await api(`/foods/barcode/${MISSING}`)).data.reason, 'not_found');
+    // önceden girilen kayıt değerlerini korur
+    assert.equal((await api(`/entries?date=${today}`)).data.entries[0].kcal, 207.9);
+  } finally {
+    srv.close();
+  }
+});
+
+test('barkod yardımcıları ve genişletilmiş besin listesi', () => {
+  assert.equal(validBarcode('3017620422003'), true);
+  assert.equal(validBarcode('86900003'), true); // EAN-8
+  assert.equal(validBarcode('3017620422004'), false);
+  assert.equal(offToRow('1', { product_name: 'X', nutriments: { 'energy-kcal_100g': 1200 } }), null); // saçma değer
+  assert.equal(offToRow('1', { product_name: '', nutriments: { 'energy-kcal_100g': 100 } }), null);
+
+  // anahtarlar benzersiz, değerler makul
+  const keys = new Set();
+  for (const f of FOODS) {
+    assert.ok(!keys.has(f.key), `tekrarlanan anahtar: ${f.key}`);
+    keys.add(f.key);
+    const { kcal, protein, carbs, fat } = f.per100;
+    assert.ok(kcal >= 0 && kcal <= 900, f.key);
+    assert.ok(protein + carbs + fat <= 100.5, f.key);
+    assert.ok(f.portions.every((p) => p.grams > 0), f.key);
+  }
+  assert.ok(FOODS.length >= 550);
+
+  // markalı ve atıştırmalık ürünler aranabilir
+  const top = (q) => searchFoods(q, FOODS, { limit: 1 })[0]?.food.key;
+  assert.equal(top('ülker çikolatalı gofret'), 'ulker_cikolatali_gofret');
+  assert.equal(top('eti browni'), 'eti_browni');
+  assert.equal(top('lays'), 'lays_klasik');
+  assert.equal(top('fanta'), 'fanta');
+  assert.equal(top('sosisli'), 'sosisli');
+  assert.equal(top('cips'), 'cips');
+  // "yarım ekmek X" porsiyonları
+  const one = (t) => parseMealText(t, FOODS).items[0];
+  assert.deepEqual([one('yarım ekmek döner').food.key, one('yarım ekmek döner').grams], ['doner_ekmek', 320]);
+  assert.deepEqual([one('çeyrek ekmek kokoreç').food.key, one('çeyrek ekmek kokoreç').grams], ['kokorec', 150]);
+  assert.deepEqual([one('2 paket lays').food.key, one('2 paket lays').grams], ['lays_klasik', 100]);
+  assert.equal(one('yarım elma').grams, 85);
 });

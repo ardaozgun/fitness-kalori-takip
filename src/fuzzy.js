@@ -119,9 +119,12 @@ function stemVariants(word) {
 function wordSimilarity(q, c) {
   let best = 0;
   for (const v of stemVariants(q)) {
-    best = Math.max(best, similarity(v, c));
+    // ek atılarak bulunan eşleşme, kelimenin kendisiyle eşleşmenin biraz gerisinde kalır
+    // ("sosisli" → önce "Sosisli sandviç", sonra "Sosis")
+    const w = v === q ? 1 : 0.97;
+    best = Math.max(best, similarity(v, c) * w);
     // önek: "gogs" → "gogsu"
-    if (v.length >= 3 && c.startsWith(v)) best = Math.max(best, 0.8 + 0.2 * (v.length / c.length));
+    if (v.length >= 3 && c.startsWith(v)) best = Math.max(best, (0.8 + 0.2 * (v.length / c.length)) * w);
     if (best === 1) break;
   }
   return best;

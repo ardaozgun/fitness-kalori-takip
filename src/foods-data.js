@@ -7,19 +7,10 @@
  * porsiyon: [birim, gram, (isteğe bağlı) gösterim etiketi]
  *   - ilk porsiyon varsayılan porsiyondur.
  */
-function f(key, name, category, [kcal, protein, carbs, fat, fiber = 0], portions = [], aliases = [], extra = {}) {
-  return {
-    key,
-    name,
-    category,
-    per100: { kcal, protein, carbs, fat, fiber },
-    portions: portions.map(([unit, grams, label]) => ({ unit, grams, label: label || `1 ${unit}` })),
-    aliases,
-    ...extra,
-  };
-}
+import { f } from './food-def.js';
+import { MORE_FOODS, EXTRA_ALIASES } from './foods-more.js';
 
-export const FOODS = [
+const BASE_FOODS = [
   // ── Ekmek, hamur işi, tahıllar ──────────────────────────────────────────
   f('ekmek', 'Ekmek (beyaz)', 'Ekmek & Tahıl', [265, 9, 49, 3.2, 2.7], [['dilim', 25], ['yarım ekmek', 125, 'yarım ekmek'], ['ekmek', 250, '1 ekmek (somun)']], ['beyaz ekmek', 'somun', 'francala', 'ekmek dilimi']),
   f('tam_bugday_ekmegi', 'Tam buğday ekmeği', 'Ekmek & Tahıl', [247, 13, 41, 3.4, 7], [['dilim', 30]], ['tam bugday', 'tam buğdaylı ekmek']),
@@ -275,7 +266,7 @@ export const FOODS = [
   f('turk_kahvesi', 'Türk kahvesi (sade)', 'İçecek', [4, 0.2, 0.7, 0, 0], [['fincan', 65]], ['türk kahvesi']),
   f('latte', 'Latte / Sütlü kahve', 'İçecek', [50, 3, 4.5, 2, 0], [['kupa', 350]], ['cappuccino', 'sütlü kahve', 'flat white']),
   f('hazir_kahve', 'Hazır kahve (3ü1 arada)', 'İçecek', [450, 4, 72, 15, 0], [['paket', 18, '1 paket']], ['3ü1 arada', 'neskafe 3ü1', 'kahve paketi']),
-  f('kola', 'Kola', 'İçecek', [42, 0, 10.6, 0, 0], [['kutu', 330], ['su bardağı', 200], ['şişe', 500]], ['coca cola', 'pepsi', 'gazoz', 'fanta']),
+  f('kola', 'Kola', 'İçecek', [42, 0, 10.6, 0, 0], [['kutu', 330], ['su bardağı', 200], ['şişe', 500]], ['coca cola', 'pepsi']),
   f('kola_zero', 'Kola (şekersiz/zero)', 'İçecek', [0.3, 0, 0.1, 0, 0], [['kutu', 330]], ['diyet kola', 'zero kola', 'light kola']),
   f('meyve_suyu', 'Meyve suyu', 'İçecek', [45, 0.5, 11, 0.1, 0.2], [['su bardağı', 200], ['kutu', 200]], ['vişne suyu', 'şeftali suyu', 'karışık meyve suyu']),
   f('portakal_suyu', 'Portakal suyu (taze)', 'İçecek', [45, 0.7, 10.4, 0.2, 0.2], [['su bardağı', 200]], ['sıkma portakal suyu']),
@@ -290,6 +281,14 @@ export const FOODS = [
   f('sarap', 'Şarap', 'İçecek', [83, 0.1, 2.6, 0, 0], [['kadeh', 150]], ['kırmızı şarap', 'beyaz şarap']),
   f('raki', 'Rakı', 'İçecek', [252, 0, 0.5, 0, 0], [['kadeh', 50, '1 tek']]),
 ];
+
+for (const food of BASE_FOODS) {
+  const extra = EXTRA_ALIASES[food.key];
+  if (extra) food.aliases = [...food.aliases, ...extra];
+}
+
+/** Temel liste + atıştırmalıklar, markalı ürünler, sokak lezzetleri (foods-more.js) */
+export const FOODS = [...BASE_FOODS, ...MORE_FOODS];
 
 /** Birim adları → genel gram karşılıkları (besine özel porsiyon yoksa kullanılır). */
 export const GENERIC_UNIT_GRAMS = {

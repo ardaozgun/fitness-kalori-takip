@@ -140,7 +140,8 @@ async function renderList(root, ctx) {
           h('table', { class: 'admin-table' },
             h('thead', {}, h('tr', {},
               ...['No', 'Ad', 'Telefon', 'E-posta', 'Son görülme', 'Toplam süre', 'Son cihaz', 'Kayıt tarihi', 'Son yemek kaydı', 'Kayıtlı gün', 'Son kilo', 'Antrenman', 'Son antrenman', 'Program', 'Arkadaş', 'Mesaj', 'Son adım', 'Form foto', 'Bilgiler', 'Hedef', ''].map((x) => h('th', {}, x)))),
-            tbody)))));
+            tbody))),
+      productsCard(ctx)));
   setTimeout(() => search.focus(), 0);
   return undefined;
 }
@@ -413,6 +414,48 @@ function broadcastCard(ctx, announcements, tgInfo) {
           },
         }, 'Kaldır')
         : h('span', { class: 'badge' }, 'Kaldırıldı')))) : null);
+}
+
+/* ─────────────────────────── Barkodlu ürünler ─────────────────────────── */
+/** Üyelerin barkod okutup eklediği ürünler (herkese açık liste): hatalı olanı silmek için */
+function productsCard(ctx) {
+  const body = h('div', {}, loading('Ürünler yükleniyor…'));
+  const card = h('div', { class: 'card' },
+    h('div', { class: 'card-head' }, h('div', { class: 'title-row' }, iconTile('scan-barcode', 'brand', 'sm'),
+      h('div', {}, h('h2', {}, 'Barkodlu ürünler'), h('div', { class: 'sub' }, 'Okutulan ürünler herkesin listesinde çıkar. Değerleri yanlış girilen ürünü buradan sil.')))),
+    body);
+  api('/admin/products').then(({ products, total, by_users: byUsers }) => {
+    if (!products.length) {
+      body.replaceChildren(h('p', { class: 'small muted' }, 'Henüz kimse barkod okutmadı.'));
+      return;
+    }
+    body.replaceChildren(
+      h('p', { class: 'small muted' }, `Toplam ${fmt0(total)} ürün · ${fmt0(byUsers)} tanesini üyeler ekledi (listeden eşleyerek ya da etiketten), diğerleri Open Food Facts'ten.`),
+      h('div', { class: 'table-wrap' }, h('table', { class: 'admin-table' },
+        h('thead', {}, h('tr', {}, ...['Ürün', 'Barkod', '100 g', 'Kaynak', 'Ekleyen', 'Tarih', ''].map((x) => h('th', {}, x)))),
+        h('tbody', {}, products.map((p) => h('tr', {},
+          h('td', {}, p.brand ? `${p.brand} · ` : '', p.name),
+          h('td', { class: 'small' }, p.barcode),
+          h('td', {}, `${fmt0(p.kcal)} kcal`),
+          h('td', {}, p.source === 'user' ? h('span', { class: 'badge warn' }, 'etiketten girildi')
+            : p.source === 'match' ? h('span', { class: 'badge' }, 'listeden eşlendi') : h('span', { class: 'badge info' }, 'Open Food Facts')),
+          h('td', { class: 'small' }, p.user_name ? `${p.user_name}${p.member_no ? ` (${memberNo(p.member_no)})` : ''}` : '—'),
+          h('td', { class: 'small' }, fmtDateTime(p.created_at)),
+          h('td', {}, h('button', {
+            class: 'btn btn-sm btn-ghost btn-danger', type: 'button',
+            onclick: async () => {
+              if (!(await confirmDialog(`"${p.name}" ürünü silinsin mi? Okutulunca yeniden aranır.`, { okText: 'Sil', danger: true }))) return;
+              try {
+                await api(`/admin/products/${p.barcode}`, { method: 'DELETE' });
+                toast('Ürün silindi');
+                card.replaceWith(productsCard(ctx));
+              } catch (err) {
+                errorToast(err);
+              }
+            },
+          }, 'Sil'))))))));
+  }).catch((err) => body.replaceChildren(alertBox('danger', '', err.message)));
+  return card;
 }
 
 /* ─────────────────────────── Telegram kurulumu ─────────────────────────── */

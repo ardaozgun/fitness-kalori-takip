@@ -3,6 +3,7 @@ import {
   h, field, MEALS, fmt0, fmt1, toast, errorToast, alertBox,
   debounce, formDialog, parseNum, loading, icon, emptyState,
 } from '../ui.js';
+import { openBarcodeScanner } from './barcode.js';
 
 const WEAK_SCORE = 0.62;
 let uid = 0;
@@ -78,6 +79,16 @@ function pickUnit(item) {
 
 const round1 = (n) => Math.round(n * 10) / 10;
 
+/**
+ * Listeye eklenecek kalem: barkodlu üründe paket büyükse (kavanoz, aile boyu, 1 L şişe)
+ * varsayılan miktar tüm paket değil 100 g (içecekte 200 ml) olur.
+ */
+function foodItem(food) {
+  const first = food.portions?.[0];
+  const big = food.product && first && ((first.unit === 'paket' && first.grams > 120) || (first.unit === 'kutu' && first.grams > 500));
+  return { ...food, food_key: food.key, ...(big ? { grams: first.unit === 'kutu' ? 200 : 100, portion_label: first.unit === 'kutu' ? '200 ml' : '100 g' } : {}) };
+}
+
 function nutrients(item) {
   if (!item.per100) return null;
   const k = item.grams / 100;
@@ -115,10 +126,10 @@ export function createAddPanel(ctx, {
   // Fotoğraftan tanıma yapay zeka (ücretli API) ister; anahtar yokken "Yakında" olarak sona alınır
   const photoSoon = !ctx.aiEnabled;
   const TABS = isMenu
-    ? [['text', 'Yazarak', 'keyboard'], ['search', 'Ara', 'search']]
+    ? [['text', 'Yazarak', 'keyboard'], ['search', 'Ara', 'search'], ['barcode', 'Barkod', 'scan-barcode']]
     : photoSoon
-      ? [['text', 'Yazarak', 'keyboard'], ['search', 'Ara', 'search'], ['menus', 'Menülerim', 'bookmark'], ['photo', 'Yakında', 'camera']]
-      : [['photo', 'Fotoğraf', 'camera'], ['text', 'Yazarak', 'keyboard'], ['search', 'Ara', 'search'], ['menus', 'Menülerim', 'bookmark']];
+      ? [['text', 'Yazarak', 'keyboard'], ['search', 'Ara', 'search'], ['barcode', 'Barkod', 'scan-barcode'], ['menus', 'Menülerim', 'bookmark'], ['photo', 'Yakında', 'camera']]
+      : [['photo', 'Fotoğraf', 'camera'], ['text', 'Yazarak', 'keyboard'], ['search', 'Ara', 'search'], ['barcode', 'Barkod', 'scan-barcode'], ['menus', 'Menülerim', 'bookmark']];
   const state = {
     date,
     meal: mealInfo.key,
@@ -373,14 +384,16 @@ export function createAddPanel(ctx, {
     });
   }
 
-  function foodButton(f, onClick) {
+  function foodButton(f, onClick, action = '+ ekle') {
     const p = f.portions?.[0];
     return h('button', { class: 'result-item', type: 'button', onclick: onClick },
       h('div', { class: 'info' },
-        h('div', { class: 'name' }, f.menu ? '⭐ ' : '', f.name, f.custom ? h('span', { class: 'badge', style: { marginLeft: '6px' } }, 'özel') : null),
+        h('div', { class: 'name' }, f.menu ? '⭐ ' : '', f.name,
+          f.custom ? h('span', { class: 'badge', style: { marginLeft: '6px' } }, 'özel') : null,
+          f.product ? h('span', { class: 'badge info', style: { marginLeft: '6px' }, title: `Barkod: ${f.barcode}` }, icon('scan-barcode'), 'ürün') : null),
         h('div', { class: 'small muted' }, `100 g: ${fmt0(f.per100.kcal)} kcal · P ${fmt1(f.per100.protein)} · K ${fmt1(f.per100.carbs)} · Y ${fmt1(f.per100.fat)}`,
           p ? ` · ${p.label} = ${fmt0(p.grams)} g` : '')),
-      h('span', { class: 'badge' }, '+ ekle'));
+      h('span', { class: 'badge' }, action));
   }
 
   /* ── Fotoğraf sekmesi ── */
@@ -565,12 +578,23 @@ export function createAddPanel(ctx, {
   const runSearch = debounce(async () => {
     const q = searchInput.value.trim();
     if (!q) return searchList.replaceChildren();
+    // yazılan şey barkod numarasıysa doğrudan ürünü sor
+    const digits = q.replace(/[\s-]/g, '');
+    if (/^\d{8,14}$/.test(digits)) {
+      searchList.replaceChildren(h('button', { class: 'result-item', type: 'button', onclick: () => lookupBarcode(digits) },
+        h('div', { class: 'info' }, h('div', { class: 'name' }, icon('scan-barcode'), ' Barkodla ara: ', digits),
+          h('div', { class: 'small muted' }, 'Paketli ürünün barkod numarası')),
+        h('span', { class: 'badge' }, 'bul')));
+      return;
+    }
     try {
       const res = await api(`/foods/search?q=${encodeURIComponent(q)}`);
       searchList.replaceChildren(...(res.results.length
-        ? res.results.map((f) => foodButton(f, () => { addItems([{ ...f, food_key: f.key }]); toast(`${f.name} eklendi`); }))
+        ? res.results.map((f) => foodButton(f, () => { addItems([foodItem(f)]); toast(`${f.name} eklendi`); }))
         : [h('div', { class: 'empty small' }, 'Sonuç bulunamadı. ',
-          h('button', { class: 'btn btn-sm', type: 'button', onclick: () => openCustomFoodDialog(null, q) }, icon('plus'), 'Özel besin oluştur'))]));
+          h('button', { class: 'btn btn-sm', type: 'button', onclick: () => openCustomFoodDialog(null, q) }, icon('plus'), 'Özel besin oluştur'),
+          ' ',
+          h('button', { class: 'btn btn-sm', type: 'button', onclick: openScanner }, icon('scan-barcode'), 'Barkod okut'))]));
     } catch (err) {
       errorToast(err);
     }
@@ -585,6 +609,158 @@ export function createAddPanel(ctx, {
         onclick: () => { addItems([{ ...f, food_key: f.key, grams: f.typical_grams || f.portions[0]?.grams }]); toast(`${f.name} eklendi`); },
       }, f.name))));
   }).catch(() => {});
+
+  /* ── Barkod sekmesi ── */
+  const barcodeInfo = h('div');
+  const manualCode = h('input', { type: 'text', inputmode: 'numeric', autocomplete: 'off', maxlength: '16', placeholder: 'Barkod numarası (ör. 8690504017015)', 'aria-label': 'Barkod numarası' });
+  const manualForm = h('form', { class: 'scan-manual' }, manualCode, h('button', { class: 'btn', type: 'submit' }, icon('search'), 'Bul'));
+  manualForm.addEventListener('submit', (e) => {
+    e.preventDefault();
+    const v = manualCode.value.replace(/\D/g, '');
+    if (v) lookupBarcode(v);
+    else manualCode.focus();
+  });
+  const barcodePane = h('div', { class: 'stack barcode-pane' },
+    h('div', { class: 'barcode-hero' },
+      h('span', { class: 'barcode-ico' }, icon('scan-barcode')),
+      h('div', {},
+        h('b', {}, 'Paketli ürünü barkodundan ekle'),
+        h('p', { class: 'small muted' }, 'Ürünün arkasındaki çizgili barkodu kameraya göster; kalorisi ve besin değerleri kendiliğinden gelsin. Ürün bulunamazsa sadece listeden hangisi olduğunu seçersin.'))),
+    h('button', { class: 'btn btn-primary btn-lg', type: 'button', onclick: () => openScanner() }, icon('camera'), 'Kamerayı aç ve okut'),
+    manualForm,
+    barcodeInfo,
+    h('p', { class: 'small muted' }, 'Ürün bilgileri: ', h('a', { href: 'https://world.openfoodfacts.org', target: '_blank', rel: 'noopener' }, 'Open Food Facts'), ' (açık veri) ve üyelerin eklediği ürünler.'));
+
+  function openScanner() {
+    openBarcodeScanner({ onCode: lookupBarcode });
+  }
+
+  let lookingUp = false;
+  async function lookupBarcode(code) {
+    if (lookingUp) return;
+    lookingUp = true;
+    barcodeInfo.replaceChildren(loading(`${code} aranıyor…`));
+    try {
+      const res = await api(`/foods/barcode/${encodeURIComponent(code)}`);
+      barcodeInfo.replaceChildren();
+      if (res.food) {
+        addItems([foodItem(res.food)]);
+        manualCode.value = '';
+        toast(`${res.food.name} eklendi`);
+        barcodeInfo.replaceChildren(alertBox('good', '', h('b', {}, res.food.name), ` listeye eklendi (100 g: ${fmt0(res.food.per100.kcal)} kcal).`,
+          res.estimated ? ` Bu ürünün değerleri veritabanında yoktu; listedeki “${res.based_on}” ürününün değerleri kullanıldı.` : '',
+          ' Miktarını aşağıdan ayarlayabilirsin.'));
+      } else {
+        openPickDialog(res);
+      }
+    } catch (err) {
+      barcodeInfo.replaceChildren(alertBox('danger', '', err.message));
+    } finally {
+      lookingUp = false;
+    }
+  }
+
+  /**
+   * Barkodu bulunamayan ürün: kullanıcı sadece listeden hangi ürün olduğunu seçer,
+   * kalori ve besin değerleri o üründen gelir. Eşleşme herkes için kaydedilir.
+   */
+  function openPickDialog(res) {
+    const dlg = h('dialog', { class: 'modal' });
+    const close = () => { dlg.close(); dlg.remove(); };
+    const why = {
+      not_found: 'Bu barkod ürün veritabanında yok.',
+      no_nutrition: `${res.name ? `“${res.name}”` : 'Ürün'} bulundu ama kalori bilgisi yok.`,
+      unavailable: res.message || 'Ürün veritabanına şu an ulaşılamadı.',
+    }[res.reason] || 'Ürün bulunamadı.';
+    const input = h('input', { type: 'search', placeholder: 'Ürünün adını yaz… (ör. eti browni, ülker gofret)', autocomplete: 'off', value: res.query || '' });
+    const list = h('div', { class: 'result-list', style: { maxHeight: '46vh', overflowY: 'auto' } });
+    let picking = false;
+    async function pick(f) {
+      if (picking) return;
+      picking = true;
+      try {
+        const { food } = await api('/foods/products/link', { method: 'POST', body: { barcode: res.barcode, food_key: f.key, name: res.name || undefined } });
+        close();
+        addItems([foodItem(food)]);
+        manualCode.value = '';
+        toast(`${food.name} eklendi`);
+        barcodeInfo.replaceChildren(alertBox('good', '', h('b', {}, food.name), ` listeye eklendi. Bu barkod artık “${f.name}” olarak tanınıyor; bir dahaki okutmada direkt gelir.`));
+      } catch (err) {
+        errorToast(err);
+      } finally {
+        picking = false;
+      }
+    }
+    const show = (results) => list.replaceChildren(...(results.length
+      ? results.map((f) => foodButton(f, () => pick(f), 'bu'))
+      : [h('div', { class: 'empty small' }, 'Sonuç yok. Ürünün adını farklı yazmayı dene (ör. sadece markası ya da türü: "gofret", "cips").')]));
+    const run = debounce(async () => {
+      const q = input.value.trim();
+      if (!q) return show(res.suggestions || []);
+      try {
+        const r = await api(`/foods/search?q=${encodeURIComponent(q)}`);
+        show(r.results.filter((f) => !f.custom && !f.menu));
+      } catch (err) {
+        errorToast(err);
+      }
+    }, 180);
+    input.addEventListener('input', run);
+    dlg.append(h('div', { class: 'modal-body' },
+      h('h2', {}, 'Bu hangi ürün?'),
+      alertBox(res.reason === 'unavailable' ? 'warn' : 'info', '', why, ' Listeden ürünü seç; kalorisini ve besin değerlerini ben doldururum. Seçimin bu barkoda kaydedilir, bir dahaki okutmada herkes için direkt gelir.'),
+      input,
+      list,
+      h('div', { class: 'modal-actions', style: { justifyContent: 'space-between', flexWrap: 'wrap' } },
+        h('button', { class: 'btn btn-sm btn-ghost', type: 'button', onclick: () => { close(); openLabelDialog(res); } }, 'Listede yok, etiketten gireceğim'),
+        h('button', { class: 'btn', type: 'button', onclick: close }, 'Vazgeç'))));
+    dlg.addEventListener('cancel', () => dlg.remove());
+    document.body.append(dlg);
+    dlg.showModal();
+    if (res.suggestions?.length && res.query) show(res.suggestions);
+    else run();
+    if (!window.matchMedia('(pointer: coarse)').matches) input.focus();
+  }
+
+  /** İsteğe bağlı: ürünü paketin üzerindeki değerlerle elle kaydetme */
+  function openLabelDialog(res) {
+    const f = {
+      name: h('input', { required: true, minlength: '2', maxlength: '80', value: res.name || '', placeholder: 'ör. Browni Intense' }),
+      brand: h('input', { maxlength: '40', placeholder: 'ör. Eti' }),
+      kcal: h('input', { type: 'number', inputmode: 'decimal', step: 'any', min: '0', max: '950', required: true }),
+      protein: h('input', { type: 'number', inputmode: 'decimal', step: 'any', min: '0', max: '100' }),
+      carbs: h('input', { type: 'number', inputmode: 'decimal', step: 'any', min: '0', max: '100' }),
+      fat: h('input', { type: 'number', inputmode: 'decimal', step: 'any', min: '0', max: '100' }),
+      package_g: h('input', { type: 'number', inputmode: 'decimal', step: 'any', min: '1', max: '5000', placeholder: 'ör. 45' }),
+      liquid: h('input', { type: 'checkbox' }),
+    };
+    formDialog('Etiketten ekle', h('div', { class: 'stack' },
+      h('p', { class: 'small muted' }, 'Paketin arkasındaki besin değerleri tablosunda "100 g için" (içeceklerde 100 ml) yazan sütundaki değerleri gir. Kaydettiğin ürünü bu barkodu okutan herkes bulur.'),
+      h('div', { class: 'form-grid' }, field('Ürün adı', f.name), field('Marka', f.brand)),
+      h('div', { class: 'form-grid' },
+        field('Kalori (100 g)', f.kcal), field('Protein (g)', f.protein), field('Karbonhidrat (g)', f.carbs), field('Yağ (g)', f.fat),
+        field('Paket (g / ml)', f.package_g, 'Paketin üstündeki net miktar')),
+      h('label', { class: 'check-row' }, f.liquid, 'Bu bir içecek (ml)')), {
+      okText: 'Kaydet ve ekle',
+      async onSubmit() {
+        try {
+          const { food } = await api('/foods/products', {
+            method: 'POST',
+            body: {
+              barcode: res.barcode, name: f.name.value, brand: f.brand.value || undefined,
+              kcal: parseNum(f.kcal.value), protein: parseNum(f.protein.value), carbs: parseNum(f.carbs.value), fat: parseNum(f.fat.value),
+              package_g: parseNum(f.package_g.value), liquid: f.liquid.checked,
+            },
+          });
+          addItems([foodItem(food)]);
+          toast(`${food.name} kaydedildi ve eklendi`);
+          return true;
+        } catch (err) {
+          errorToast(err);
+          return false;
+        }
+      },
+    });
+  }
 
   /* ── Menülerim sekmesi ── */
   const menusPane = h('div');
@@ -621,7 +797,7 @@ export function createAddPanel(ctx, {
   }
 
   /* ── sekmeler ── */
-  const panes = { photo: photoPane, text: textPane, search: searchPane, menus: menusPane };
+  const panes = { photo: photoPane, text: textPane, search: searchPane, barcode: barcodePane, menus: menusPane };
   const tabBar = h('div', { class: 'tabs', role: 'tablist' });
   const paneWrap = h('div');
   function renderTabs() {
@@ -631,6 +807,7 @@ export function createAddPanel(ctx, {
         state.tab = key;
         if (key !== 'photo') stopCamera();
         renderTabs();
+        if (key === 'barcode') openScanner();
       },
     }, icon(ico), label)));
     paneWrap.replaceChildren(panes[state.tab]);

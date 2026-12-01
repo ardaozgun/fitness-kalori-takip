@@ -17,6 +17,7 @@ import { registerPeriodRoutes, periodCleanupStatements } from './periods.js';
 import { registerCommunityRoutes, communityCleanupStatements } from './community.js';
 import { registerTelegramRoutes, telegramCleanupStatements } from './telegram-bot.js';
 import { createTelegramClient } from './telegram.js';
+import { registerProductRoutes, createOffClient, PRODUCT_KEY_RE } from './products.js';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const ROOT = path.resolve(here, '..');
@@ -112,6 +113,9 @@ function foodSummary(food) {
     category: food.category,
     custom: Boolean(food.custom),
     menu: Boolean(food.menu),
+    product: Boolean(food.product),
+    brand: food.brand || null,
+    barcode: food.barcode || null,
     per100: food.per100,
     portions: food.portions,
   };
@@ -203,7 +207,7 @@ export const LOCAL_USER_EMAIL = 'yerel@kalori.local';
  *   loginRequired: false ise giriş istenmez; tüm istekler tek bir yerel kullanıcıya ait olur.
  */
 export function createApp({ app = express(), db: dbSource, ai, loginRequired = true, adminEmails = [], clock = () => Date.now(), authLimit = { windowMs: 15 * 60_000, max: 30 },
-  telegram = createTelegramClient(), telegramConfig = {} }) {
+  telegram = createTelegramClient(), telegramConfig = {}, off = createOffClient() }) {
   const ADMIN_EMAILS = adminEmails.map((e) => String(e).trim().toLowerCase()).filter(Boolean);
   /** Yönetici: ADMIN_EMAILS tanımlıysa o e-postalar, değilse 1 numaralı üye (#001). Girişsiz modda kimse. */
   const isAdminUser = (u) => loginRequired && Boolean(u) && (ADMIN_EMAILS.length ? ADMIN_EMAILS.includes(String(u.email).toLowerCase()) : u.member_no === 1);
@@ -447,6 +451,7 @@ export function createApp({ app = express(), db: dbSource, ai, loginRequired = t
   // (Telegram webhook'u ve gece görevi oturumla değil, gizli anahtarla doğrulanır)
   const PUBLIC_API = new Set(['/telegram/webhook', '/telegram/cron']);
   app.use('/api', (req, res, next) => (req.path.startsWith('/auth/') || PUBLIC_API.has(req.path) ? next() : requireAuth(req, res, next)));
+  const requireAdmin = (req, _res, next) => next(req.user?.is_admin ? undefined : new HttpError(403, 'Bu sayfa yalnızca site yöneticisine açık.'));
 
   // ── Uygulamada geçirilen süre ───────────────────────────────────────
   // Sayfa açık ve görünürken tarayıcı dakikada bir sinyal gönderir; her sinyal 1 dakika sayılır.
@@ -528,6 +533,17 @@ export function createApp({ app = express(), db: dbSource, ai, loginRequired = t
   });
 
   // ── Besinler ────────────────────────────────────────────────────────
+  // barkodlu (markalı) ürünler: herkesin ortak listesi + Open Food Facts
+  const products = registerProductRoutes(app, { getDb: () => db, HttpError, bad, str, off, clock, requireAdmin, rateLimiter, isoTime });
+
+  /** Menülerdeki barkodlu ürün anahtarları */
+  const productKeysIn = (menuRows) => menuRows.flatMap((r) => {
+    try {
+      return JSON.parse(r.items_json).map((it) => it.food_key).filter((k) => PRODUCT_KEY_RE.test(String(k || '')));
+    } catch {
+      return [];
+    }
+  });
   /** Kullanıcının özel besinleri ve kayıtlı menüleri */
   async function loadUserFoods(userId) {
     const [customRows, menuRows] = await Promise.all([
@@ -536,20 +552,23 @@ export function createApp({ app = express(), db: dbSource, ai, loginRequired = t
     ]);
     const custom = customRows.map(customToFood);
     const customByKey = new Map(custom.map((f) => [f.key, f]));
-    return { custom, customByKey, menus: menuRows.map((r) => resolveMenu(r, customByKey)) };
+    const lookupMap = new Map([...customByKey, ...(await products.productsByKeys(productKeysIn(menuRows)))]);
+    return { custom, customByKey, menus: menuRows.map((r) => resolveMenu(r, lookupMap)) };
   }
   async function foodsFor(userId) {
-    const { custom, menus } = await loadUserFoods(userId);
-    return [...menus.map((m) => m.food), ...custom, ...FOODS];
+    const [{ custom, menus }, branded] = await Promise.all([loadUserFoods(userId), products.allProducts()]);
+    return [...menus.map((m) => m.food), ...custom, ...FOODS, ...branded];
   }
   async function findMenu(userId, id) {
     const row = await db.get('SELECT * FROM saved_menus WHERE id = ? AND user_id = ?', Number(id), userId);
     if (!row) return null;
     const { customByKey } = await loadUserFoods(userId);
-    return resolveMenu(row, customByKey);
+    const lookupMap = new Map([...customByKey, ...(await products.productsByKeys(productKeysIn([row])))]);
+    return resolveMenu(row, lookupMap);
   }
   async function findFood(userId, key) {
     if (!key || typeof key !== 'string') return null;
+    if (PRODUCT_KEY_RE.test(key)) return products.findProduct(key);
     if (/^c\d+$/.test(key)) {
       const row = await db.get('SELECT * FROM custom_foods WHERE id = ? AND user_id = ?', Number(key.slice(1)), userId);
       return row ? customToFood(row) : null;
@@ -972,7 +991,6 @@ export function createApp({ app = express(), db: dbSource, ai, loginRequired = t
   const periods = registerPeriodRoutes(app, { getDb: () => db, HttpError, bad, optNum, isDate, todayLocal, isoTime });
 
   // ── Yönetim (yalnızca site yöneticisi; salt okunur) ────────────────
-  const requireAdmin = (req, _res, next) => next(req.user?.is_admin ? undefined : new HttpError(403, 'Bu sayfa yalnızca site yöneticisine açık.'));
 
   // ── Telegram botu, tüm üyeler, duyurular, ban ─────────────────────
   const tg = registerTelegramRoutes(app, {
